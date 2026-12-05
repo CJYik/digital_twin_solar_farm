@@ -12,6 +12,9 @@ function npmRun(script) {
   return run(process.execPath, [process.env.npm_execpath, 'run', script]);
 }
 
+// Invoke npm's JS entry point: spawnSync('npm') cannot execute npm.cmd on Windows.
+const npm = args => run(process.execPath, [process.env.npm_execpath, ...args]);
+
 let testStatus = 0;
 if (suite === 'all' || suite === 'api') {
   const pytestArgs = suite === 'api' ? args : [];
@@ -22,10 +25,12 @@ if (suite === 'all' || suite === 'api') {
 if (testStatus === 0 && (suite === 'all' || suite === 'apps')) {
   // the demo supervisor (scripts/demo-control.mjs) that rewinds the farm for Helio's Storylines
   testStatus ||= run(process.execPath, ['--test', 'scripts/demo-control.test.mjs']);
+  testStatus ||= run(process.execPath, ['--test', 'scripts/platform-patches.test.mjs']);
   for (const app of ['helio', 'command-centre']) {
-    testStatus ||= run('npm', ['--prefix', app, 'test']);
+    testStatus ||= npm(['--prefix', app, 'test']);
   }
-  testStatus ||= run('npm', ['--prefix', 'helio', 'run', 'build']) || run('npm', ['--prefix', 'helio', 'run', 'test:e2e']);
+  testStatus ||= npm(['--prefix', 'helio', 'run', 'build']);
+  testStatus ||= npm(['--prefix', 'helio', 'run', 'test:e2e']);
 }
 
 const lintStatus = npmRun('lint');

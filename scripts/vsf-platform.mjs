@@ -6,12 +6,13 @@ import { spawnSync, spawn } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { applyPlatformPatches } from './platform-patches.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const pin = JSON.parse(readFileSync(join(root, 'scripts', 'vsf-platform.json'), 'utf8'));
 const vendor = resolve(process.env.VSF_PLATFORM_DIR || join(root, '.vendor', 'solar-farm'));
 const backend = join(vendor, pin.backend);
-const python = join(backend, '.venv', 'bin', 'python');
+const python = join(backend, '.venv', ...(process.platform === 'win32' ? ['Scripts', 'python.exe'] : ['bin', 'python']));
 const marker = join(vendor, '.vsf-installed');
 
 function run(command, args, options = {}) {
@@ -29,6 +30,7 @@ function head() {
 
 function setup() {
   if (existsSync(marker) && readFileSync(marker, 'utf8').trim() === pin.sha && head() === pin.sha && existsSync(python)) {
+    applyPlatformPatches(vendor);
     console.log(`vsf-platform: ${pin.sha.slice(0, 7)} already installed`);
     return;
   }
@@ -37,6 +39,7 @@ function setup() {
     run('git', ['-C', vendor, 'fetch', '--quiet', 'origin', pin.sha]);
     run('git', ['-C', vendor, 'checkout', '--quiet', '--detach', pin.sha]);
   }
+  applyPlatformPatches(vendor);
   run('uv', ['venv', '--quiet', '--allow-existing', '--python', '3.12', join(backend, '.venv')]);
   run('uv', ['pip', 'install', '--quiet', '--python', python, '-e', '.[dev]'], { cwd: backend });
   writeFileSync(marker, `${pin.sha}\n`);

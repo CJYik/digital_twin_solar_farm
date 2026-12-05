@@ -21,7 +21,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const pin = JSON.parse(readFileSync(join(root, 'scripts', 'vsf-platform.json'), 'utf8'));
 const vendor = join(root, '.vendor', 'solar-farm');
 const backend = join(vendor, pin.backend);
-const python = join(backend, '.venv', 'bin', 'python');
+const python = join(backend, '.venv', ...(process.platform === 'win32' ? ['Scripts', 'python.exe'] : ['bin', 'python']));
 const RUNTIME_ID = 'solar-agents';
 const USAGE = 'usage: vsf-checkpoint.mjs save <name> | restore <name> --yes  [--dir DIR] [--platform-database FILE] '
   + '[--agents-database FILE] [--app-url URL] [--at ISO]';
