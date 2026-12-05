@@ -49,3 +49,9 @@ test('revalidation returns 304; gzip q=0 and HEAD are respected', async () => {
   assert.equal(changed.status, 200);
   assert.notEqual(changed.headers.etag, first.headers.etag);
 });
+
+test('leaving during a static file lookup keeps the gateway available', async () => {
+  server.once('request', (_req, res) => res.destroy());
+  await assert.rejects(read(), {code:'ECONNRESET'});
+  assert.equal((await read()).status, 200);
+});

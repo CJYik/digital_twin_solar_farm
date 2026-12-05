@@ -47,12 +47,10 @@ async function open() {
 afterEach(async () => { for (const b of browsers.splice(0)) await b.close().catch(() => {}); });
 after(async () => { gateway?.closeAllConnections?.(); gateway?.close(); platform?.closeAllConnections?.(); platform?.close(); });
 
-test('live: Overview opens a site plan and can show the live 3D farm', async () => {
+test('live: Overview opens directly on the live 3D farm', async () => {
   const page = await open();
   await page.goto(`${base}/helio.html`);
-  await page.locator('[data-equipment=INV-01]').waitFor();
-  assert.equal(await page.locator('#tfarm').count(),0);
-  await page.getByRole('button',{name:'Explore in 3D'}).click();
+  assert.equal(await page.locator('#planView').count(),0);
   const farm = page.locator('iframe#tfarm');
   await farm.waitFor({ state: 'visible', timeout: 20000 });
   assert.equal(await farm.getAttribute('src'), 'index.html');
@@ -83,7 +81,7 @@ async function openDashboard(page) {
 test('live: switching to Dashboard and back reopens the dashboard so it refreshes again', async () => {
   const page = await open();
   await page.goto(`${base}/helio.html`);
-  await page.locator('[data-equipment=INV-01]').waitFor();
+  await page.locator('iframe#tfarm').waitFor();
   await page.waitForFunction(() => !document.querySelector('#boot'), null, { timeout: 90000 });
   await openDashboard(page);
   const dash = page.locator('iframe#tdash');
@@ -97,7 +95,7 @@ test('live: switching to Dashboard and back reopens the dashboard so it refreshe
   await frame.evaluate(() => { window.__got = []; addEventListener('message', (e) => window.__got.push(e.data && e.data.type)); });
   // the dashboard's "3D farm" button returns to Helio's Overview
   await frame.evaluate(() => document.querySelector('#closeDash').click());
-  await page.locator('[data-equipment=INV-01]').waitFor();
+  await page.locator('iframe#tfarm').waitFor();
   await openDashboard(page);
   await dash.waitFor({ state: 'visible', timeout: 90000 });
   await page.waitForFunction(() => document.querySelector('#tdash').contentWindow.__got.includes('vsf:dashboard-open'), null, { timeout: 90000 });
@@ -128,10 +126,9 @@ test('Helio carries no agents of its own', () => {
 async function streamsWithDashboardOpen(page) {
   await page.goto(`${base}/helio.html`);
   await page.waitForFunction(() => !document.querySelector('#boot'), null, { timeout: 90000 });
-  await page.getByRole('button',{name:'Explore in 3D'}).click();
   await page.waitForFunction(() => !!document.querySelector('#tfarm')?.contentWindow.__vsf,null,{timeout:60000});
   await openDashboard(page);
-  await page.waitForFunction(() => { const d = document.querySelector('#tdash'); return d && d.contentDocument && d.contentDocument.querySelector('[data-equipment=INV-01]'); }, null, { timeout: 90000 });
+  await page.waitForFunction(() => { const d = document.querySelector('#tdash'); return d?.contentWindow.__dash; }, null, { timeout: 90000 });
   await page.waitForTimeout(5000);
   return openStreams;
 }

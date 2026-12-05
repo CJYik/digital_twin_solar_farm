@@ -30,8 +30,7 @@ npm run build
 VSF_CREDENTIALS=<backend>/var/credentials.json npm run gateway
 ```
 
-Open http://127.0.0.1:8080/ for Helio. Overview starts with the live 2D site plan. Both Overview
-and Dashboard offer **Explore in 3D**. The standalone 3D farm remains at `/index.html`.
+Open http://127.0.0.1:8080/ for Helio. Overview opens the live 3D farm. Dashboard opens on readings and charts, with a **Farm overview** button to return to the scene. The standalone 3D farm remains at `/index.html`.
 Direct links to chat and the dashboard are `/helio.html?view=agents` and `/helio.html?view=dashboard`.
 Run `npm run helio && npm run build` here to publish the Helio page and its matching JavaScript bundles to the local gateway.
 

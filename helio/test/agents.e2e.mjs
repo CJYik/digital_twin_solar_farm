@@ -678,7 +678,6 @@ test('opening a saved story with an autonomous agent reply gets past Waking the 
     assert.equal(await page.locator('#tfarm').count(),0);
     await page.getByRole('button', {name:'Open quick menu'}).click();
     await page.getByRole('button', {name:'Overview', exact:true}).locator('text').first().click();
-    await page.getByRole('button', {name:'Explore in 3D'}).click();
     await page.frameLocator('#tfarm').locator('body').waitFor({state:'attached'});
     assert.equal(await page.locator('#tfarm').getAttribute('src'),'index.html');
     assert.deepEqual(errors,[]);

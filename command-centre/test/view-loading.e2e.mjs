@@ -33,7 +33,7 @@ after(async () => {
   for (const server of [gateway,platform]) {server?.closeAllConnections();server?.close();}
 });
 
-for (const view of ['agents','dashboard','overview']) {
+for (const view of ['agents','dashboard']) {
   test('cold '+view+' is usable within the loading budget and fetches only its view', async t => {
     const context = await browser.newContext({viewport:{width:1366,height:768}});
     try {
@@ -47,16 +47,15 @@ for (const view of ['agents','dashboard','overview']) {
       await page.route(/^https:\/\/fonts\./, r => r.abort());
       page.on('request', r => paths.push(new URL(r.url()).pathname));
       page.on('pageerror', error => errors.push(error.message));
-      await page.goto(base+(view === 'overview' ? '/' : '/helio.html?view='+view),{waitUntil:'commit'});
+      await page.goto(base+'/helio.html?view='+view,{waitUntil:'commit'});
       if (view === 'agents') {
         await page.locator('#agInput').fill('Check this inverter');
         assert.equal(await page.locator('#agInput').inputValue(),'Check this inverter');
-      } else if (view === 'dashboard') {
-        await page.frameLocator('#tdash').locator('#gnum').filter({hasText:'847'}).waitFor();
       } else {
-        const equipment = page.getByRole('button',{name:/INV-09.*Derating.*Active case/});
-        await equipment.click();
-        await page.locator('#planView output').filter({hasText:'INC-0023'}).waitFor();
+        const dash = page.frameLocator('#tdash');
+        await dash.locator('#gnum').filter({hasText:'847'}).waitFor();
+        assert.equal(await dash.locator('#mapCard').isVisible(),false);
+        assert.equal(await dash.locator('.site-plan').count(),0);
       }
       const ms = Math.round(await page.evaluate(() => performance.now()));
       t.diagnostic(view+' usable in '+ms+' ms');
@@ -64,8 +63,18 @@ for (const view of ['agents','dashboard','overview']) {
       assert.deepEqual(paths.filter(p => /\/index\.html$|\/farm\.js$|\.glb$|\/grass1024\.jpg$|\/stories-[^/]+\.js$/.test(p)),[]);
       assert.equal(paths.some(p => p.startsWith('/helio-assets/agents-')),view === 'agents');
       assert.equal(paths.includes('/assets/dashboard.js'),view === 'dashboard');
-      assert.equal(paths.some(p => p.startsWith('/helio-assets/overview-')),view === 'overview');
       assert.deepEqual(errors,[]);
     } finally {await context.close();}
   });
 }
+
+test('cold Overview opens one 3D farm automatically', async () => {
+  const page = await browser.newPage();
+  try {
+    const scene = page.waitForRequest(r => new URL(r.url()).pathname === '/assets/farm.js');
+    await page.goto(base+'/', {waitUntil:'commit'});
+    await scene;
+    assert.equal(await page.locator('iframe#tfarm:visible').count(),1);
+    assert.equal(await page.locator('.site-plan').count(),0);
+  } finally {await page.close();}
+});
