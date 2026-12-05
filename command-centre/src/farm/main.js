@@ -1280,6 +1280,267 @@ function updateWeather(dt) {
   WIND.value += dt * (1 + WX.gust * 3);
 }
 
+/* ---------------- drone scan: frames taken over the strings, then the result card ----------------
+   The platform reports a drone result as data (finding, coverage, hotspots), never as an image.
+   So the farm photographs its own 3D strings from above while the drone flies over them, and
+   shows the platform's result on top of that frame for a few seconds after the task completes. */
+const droneScan = (() => {
+  const HOLD_MS = 7000, EVERY_MS = 1400, MAX_FRAMES = 6, VIDEO_S = 5, FPS = 15;
+  const W = 640, H = 360;
+  const css = `
+#dscan{position:fixed;left:16px;bottom:16px;width:min(360px,calc(100% - 32px));z-index:6;border-radius:16px;overflow:hidden;
+  background:rgba(14,18,24,.86);backdrop-filter:blur(16px);border:1px solid rgba(255,255,255,.12);box-shadow:0 18px 48px rgba(0,0,0,.45);
+  color:#eef2f4;font:13px/1.35 Inter,system-ui,sans-serif;opacity:0;transform:translateY(12px);transition:opacity .35s,transform .35s;pointer-events:none}
+#dscan.on{opacity:1;transform:none}
+#dscan .dh{display:flex;align-items:center;gap:8px;padding:9px 12px;font-weight:600}
+#dscan .dh small{margin-left:auto;color:#9aa5ad;font-weight:500}
+#dscan .rec{width:9px;height:9px;border-radius:50%;background:#ff4d4d;box-shadow:0 0 0 3px rgba(255,77,77,.25);animation:dsrec 1s steps(2) infinite}
+#dscan.done .rec{background:#3ccf6e;box-shadow:0 0 0 3px rgba(60,207,110,.25);animation:none}
+@keyframes dsrec{50%{opacity:.25}}
+#dscan .ph{position:relative;aspect-ratio:16/9;background:#0b0f15}
+#dscan canvas,#dscan video{display:block;width:100%;height:100%;object-fit:cover}
+#dscan .flash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none}
+#dscan .flash.go{animation:dsflash .45s ease-out}
+@keyframes dsflash{0%{opacity:.85}100%{opacity:0}}
+#dscan .hud{position:absolute;left:8px;top:6px;right:8px;display:flex;justify-content:space-between;font:11px/1.2 ui-monospace,Menlo,monospace;color:#d8f5e0;text-shadow:0 1px 2px #000}
+#dscan .res{padding:10px 12px 4px;display:none}
+#dscan.done .res{display:block}
+#dscan .fd{font-size:15px;font-weight:700}
+#dscan .fd.warn{color:#f4b223}#dscan .fd.bad{color:#ff6b5e}#dscan .fd.ok{color:#3ccf6e}
+#dscan .kv{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:8px}
+#dscan .kv div{background:rgba(255,255,255,.05);border-radius:9px;padding:6px 8px}
+#dscan .kv b{display:block;font-size:15px}#dscan .kv span{font-size:11px;color:#9aa5ad}
+#dscan .note{font-size:11px;color:#7f8b94;padding:6px 12px 10px}
+#dscan .bar{height:3px;background:#f4b223;transform-origin:left;transform:scaleX(0)}
+#dscan.done .bar{animation:dsbar linear forwards}
+@keyframes dsbar{from{transform:scaleX(1)}to{transform:scaleX(0)}}
+body.dash #dscan{display:none!important}
+body.story #dscan{top:72px;bottom:auto;width:min(320px,calc(100% - 32px))}
+@media (prefers-reduced-motion:reduce){#dscan .rec,#dscan .flash.go{animation:none}}`;
+  const st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
+  const el = document.createElement('div'); el.id = 'dscan'; el.setAttribute('role', 'status'); el.setAttribute('aria-live', 'polite');
+  el.innerHTML = `<div class="dh"><i class="rec"></i><span class="tt">Drone scan</span><small class="id"></small></div>
+<div class="ph"><canvas width="${W}" height="${H}"></canvas><video muted loop playsinline hidden></video><div class="flash"></div><div class="hud"><span class="h1"></span><span class="h2"></span></div></div>
+<div class="res"><div class="fd"></div><div class="kv"></div></div><div class="note"></div><div class="bar"></div>`;
+  document.body.appendChild(el);
+  const q = (s) => el.querySelector(s), cv = q('canvas'), g = cv.getContext('2d');
+  const cam = new THREE.PerspectiveCamera(42, W / H, 0.5, 600);
+  let job = null, timer = null, hideT = null, gen = 0;
+
+  const span = (ids) => {
+    const by = {};
+    for (const id of ids) { const p = parseStr(id); if (p) (by[p.inv] = by[p.inv] || []).push(p.pv); }
+    return Object.entries(by).map(([i, pv]) => {
+      pv.sort((a, b) => a - b); const f = (n) => 'PV' + String(n).padStart(2, '0');
+      return `INV-${String(i).padStart(2, '0')} · ${pv.length > 1 ? f(pv[0]) + '–' + f(pv[pv.length - 1]) : f(pv[0])}`;
+    }).join(', ') || ids.join(', ');
+  };
+  function aim(ids) {
+    const box = stringsBox(ids);
+    const c = box.isEmpty() ? new V3(30, 0, 0) : box.getCenter(new V3());
+    const sz = box.isEmpty() ? 20 : Math.max(box.max.x - box.min.x, (box.max.z - box.min.z) * 1.8);
+    const h = Math.max(12, sz * 0.62);
+    cam.position.set(c.x, c.y + h, c.z + h * 0.42); cam.lookAt(c); cam.updateMatrixWorld();
+    return box;
+  }
+  // render the farm from the drone camera into a 2D context (centre 16:9 crop), then put the main view back in the
+  // same task so the screen never shows the drone view. Returns world → frame pixels, or null when nothing is drawn.
+  function grab(ctx) {
+    if (document.hidden || window.__vsfPaused || !window.innerWidth) return null;
+    const was = beam.visible; beam.visible = false;
+    const dc = renderer.domElement;
+    cam.aspect = dc.width / dc.height; cam.updateProjectionMatrix();
+    let sw = dc.width, sh = dc.width * H / W; if (sh > dc.height) { sh = dc.height; sw = sh * W / H; }
+    try {
+      renderer.setRenderTarget(null); renderer.render(scene, cam);
+      ctx.drawImage(dc, (dc.width - sw) / 2, (dc.height - sh) / 2, sw, sh, 0, 0, W, H);
+    } finally {
+      beam.visible = was;
+      if (window.__raw) renderer.render(scene, camera); else composer.render(0);
+    }
+    return (p) => { const v = p.clone().project(cam); return [((v.x + 1) / 2 * dc.width - (dc.width - sw) / 2) * W / sw, ((1 - v.y) / 2 * dc.height - (dc.height - sh) / 2) * H / sh]; };
+  }
+  function shoot(ids) {
+    const box = aim(ids);
+    const toPx = grab(g);
+    if (!toPx) return false;
+    const y = box.isEmpty() ? 0 : box.max.y;
+    job.poly = box.isEmpty() ? null : [[box.min.x, box.min.z], [box.max.x, box.min.z], [box.max.x, box.max.z], [box.min.x, box.max.z]].map(([x, z]) => toPx(new V3(x, y, z)));
+    job.hot = hotspot.visible ? toPx(hotspot.position) : null;
+    job.raw = g.getImageData(0, 0, W, H);
+    return true;
+  }
+  function outline(color, fill) {
+    if (!job.poly) return;
+    g.save(); g.beginPath(); job.poly.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.closePath();
+    if (fill) { g.fillStyle = fill; g.fill(); }
+    g.setLineDash([8, 6]); g.lineWidth = 2.5; g.strokeStyle = color; g.stroke(); g.restore();
+  }
+  function thermal() { // luminance → ironbow, for a thermal-looking frame
+    const d = new ImageData(new Uint8ClampedArray(job.raw.data), W, H), a = d.data;
+    for (let i = 0; i < a.length; i += 4) {
+      const l = (0.3 * a[i] + 0.59 * a[i + 1] + 0.11 * a[i + 2]) / 255;
+      a[i] = Math.min(255, 40 + l * 330); a[i + 1] = Math.max(0, Math.min(255, (l - 0.35) * 420)); a[i + 2] = Math.max(0, 120 - Math.abs(l - 0.25) * 420);
+    }
+    g.putImageData(d, 0, 0);
+  }
+  // in the dashboard's map (index.html?view=dash) the frames go to the dashboard's "Drone & thermal" card
+  // ...and to any dashboard of this origin over a BroadcastChannel (Helio's Overview farm films; its Dashboard shows it)
+  const bc = typeof BroadcastChannel === 'function' ? new BroadcastChannel('vsf-drone') : null;
+  const sent = new Map(); // task id → clip and result frames, resent to a dashboard that opens later
+  const toDash = (m) => {
+    const msg = { type: 'vsf:drone-frame', ...m };
+    if (DASH && parent !== window) parent.postMessage(msg, location.origin);
+    if (bc) bc.postMessage(msg);
+    if (m.clip || m.final) {
+      sent.set(m.task_id, { ...(sent.get(m.task_id) || {}), ...msg });
+      while (sent.size > 3) sent.delete(sent.keys().next().value);
+    }
+  };
+  const jpg = () => cv.toDataURL('image/jpeg', 0.85);
+  const vc = document.createElement('canvas'); vc.width = W; vc.height = H; const vg = vc.getContext('2d');
+  const vid = q('video');
+  let clipT = null;
+  function stopClip() { clearInterval(clipT); clipT = null; }
+  function playVideo() { // loop the 5-second clip in the card
+    if (!job || !job.clip) return;
+    stopClip();
+    const imgs = job.clip.map((u) => { const i = new Image(); i.src = u; return i; });
+    let f = 0;
+    clipT = setInterval(() => { const i = imgs[f++ % imgs.length]; if (i.complete) g.drawImage(i, 0, 0, W, H); }, 1000 / FPS);
+    vid.hidden = true; cv.hidden = false;
+  }
+  function hud(ctx, k, ids, my) {
+    ctx.save(); ctx.font = '600 15px ui-monospace,Menlo,monospace'; ctx.textBaseline = 'top';
+    ctx.fillStyle = 'rgba(0,0,0,.45)'; ctx.fillRect(0, 0, W, 30); ctx.fillRect(0, H - 28, W, 28);
+    ctx.fillStyle = Math.floor(k * VIDEO_S * 2) % 2 ? 'rgba(255,77,77,.35)' : '#ff4d4d'; ctx.beginPath(); ctx.arc(16, 15, 6, 0, 7); ctx.fill();
+    ctx.fillStyle = '#e8fff0';
+    ctx.fillText(`REC  ${my.asset || 'DRONE'}  00:0${Math.min(VIDEO_S, Math.floor(k * VIDEO_S))}`, 30, 8);
+    ctx.textAlign = 'right'; ctx.fillText(span(ids), W - 10, 8);
+    ctx.textAlign = 'left'; ctx.fillText('RGB · ALT 9 m · 4K', 10, H - 22);
+    ctx.textAlign = 'right'; ctx.fillText(my.id || '', W - 10, H - 22);
+    // crosshair
+    ctx.strokeStyle = 'rgba(232,255,240,.7)'; ctx.lineWidth = 1.5; ctx.beginPath();
+    ctx.moveTo(W / 2 - 18, H / 2); ctx.lineTo(W / 2 - 6, H / 2); ctx.moveTo(W / 2 + 6, H / 2); ctx.lineTo(W / 2 + 18, H / 2);
+    ctx.moveTo(W / 2, H / 2 - 18); ctx.lineTo(W / 2, H / 2 - 6); ctx.moveTo(W / 2, H / 2 + 6); ctx.lineTo(W / 2, H / 2 + 18); ctx.stroke();
+    ctx.restore();
+  }
+  // a 5-second pass along the target strings: FPS × VIDEO_S frames from a camera flying over them.
+  // Kept as frames (not a recorded video) so it plays the same on any machine.
+  function film(ids) {
+    const my = job, N = FPS * VIDEO_S, box = stringsBox(ids);
+    if (box.isEmpty()) return false;
+    my.frames = [];
+    const c = box.getCenter(new V3()), x0 = box.max.x + 5, x1 = box.min.x - 5;
+    let last = -1e9;
+    const tick = (now) => {
+      if (job !== my) return;
+      if (now - last >= 1000 / FPS) {
+        last = now;
+        const k = my.frames.length / (N - 1), x = x0 + (x1 - x0) * k;
+        cam.position.set(x, c.y + 9, c.z + 6); cam.lookAt(x - 2, c.y, c.z); cam.updateMatrixWorld();
+        if (grab(vg)) {
+          hud(vg, k, ids, my);
+          my.frames.push(vc.toDataURL('image/jpeg', 0.72));
+          if (!el.classList.contains('done')) { g.drawImage(vc, 0, 0); q('.h2').textContent = `00:0${Math.min(VIDEO_S, Math.floor(k * VIDEO_S))}`; }
+          if (my.frames.length % 20 === 1) { // shutter flash + a preview for the dashboard card
+            my.n += 1;
+            const f = q('.flash'); f.classList.remove('go'); void f.offsetWidth; f.classList.add('go');
+            toDash({ task_id: my.id, n: my.n, rgb: my.frames[my.frames.length - 1] });
+          }
+        }
+      }
+      if (my.frames.length < N) { requestAnimationFrame(tick); return; }
+      my.clip = my.frames;
+      toDash({ task_id: my.id, clip: my.clip, fps: FPS });
+      if (el.classList.contains('done')) playVideo();
+    };
+    requestAnimationFrame(tick);
+    show();
+    return true;
+  }
+  function show() { clearTimeout(hideT); el.classList.add('on'); }
+  function hide() { el.classList.remove('on', 'done'); clearInterval(timer); timer = null; job = null; stopClip(); }
+  function frame(ids) {
+    if (!job || !shoot(ids)) return;
+    job.n += 1;
+    outline('rgba(244,178,35,.95)');
+    q('.h2').textContent = `frame ${job.n}`;
+    toDash({ task_id: job.id, n: job.n, rgb: jpg() });
+    const f = q('.flash'); f.classList.remove('go'); void f.offsetWidth; f.classList.add('go');
+    show();
+  }
+  function start(task) {
+    const ids = (task.targets || []).map(normId);
+    clearInterval(timer); clearTimeout(hideT); gen += 1;
+    job = { id: task.task_id, ids, n: 0, asset: task.asset_id };
+    el.classList.remove('done'); vid.hidden = true; cv.hidden = false; stopClip();
+    q('.tt').textContent = `Drone ${task.asset_id || ''} scanning`.replace('  ', ' ');
+    q('.id').textContent = task.task_id || '';
+    q('.h1').textContent = `● REC  ${span(ids)}`;
+    q('.note').textContent = 'Capturing frames over the target strings…';
+    q('.h1').textContent = `● REC  ${span(ids)}`;
+    if (film(ids)) { q('.note').textContent = `Filming a ${VIDEO_S}-second pass over the target strings…`; return; }
+    frame(ids);
+    timer = setInterval(() => { if (!job || job.n >= MAX_FRAMES) { clearInterval(timer); return; } frame(ids); }, EVERY_MS);
+  }
+  async function result(d) {
+    const my = ++gen;
+    let r = d.result;
+    if (!r && d.task_id) { try { const t = await api.task(d.task_id); r = t && t.result; } catch (e) { /* keep the event */ } }
+    if (my !== gen) return;
+    r = r || {};
+    const ids = (d.targets || []).map(normId);
+    if (!job || job.id !== d.task_id) job = { id: d.task_id, ids, n: 0, asset: d.asset_id };
+    clearInterval(timer); timer = null;
+    if (!job.raw) shoot(ids);        // page opened mid-flight, or the frame was hidden: take one now
+    if (!job.raw) return;            // nothing on screen to photograph
+    const f = String(r.finding || '').toLowerCase();
+    const hot = Array.isArray(r.hotspots) ? r.hotspots.length : Number(r.hotspots) || 0;
+    const cov = r.coverage != null ? Math.round(r.coverage * 100) : null;
+    const kind = f === 'soiling' ? ['Dust on the panels (soiling)', 'warn'] : f === 'shading' ? ['Shading on the panels', 'warn']
+      : f === 'hotspot' || f === 'module_hotspot' || hot ? [`Hotspot found${hot > 1 ? 's' : ''}`, 'bad'] : f === 'no_anomaly' ? ['No visible problem', 'ok']
+      : [f ? f.replace(/_/g, ' ') : 'Inspection complete', 'warn'];
+    const paint = (ir) => {
+      if (ir) thermal(); else g.putImageData(job.raw, 0, 0);
+      outline(kind[1] === 'ok' ? 'rgba(60,207,110,.95)' : ir ? 'rgba(255,255,255,.9)' : 'rgba(244,178,35,.95)', !ir && kind[1] === 'warn' ? 'rgba(168,120,52,.28)' : null);
+      if (ir && job.hot) { const [x, y] = job.hot; g.beginPath(); g.arc(x, y, 14, 0, 7); g.lineWidth = 3; g.strokeStyle = '#fff'; g.stroke(); }
+      if (!ir && cov != null && job.poly) {
+        const cx = job.poly.reduce((s, p) => s + p[0], 0) / 4, cy = Math.min(...job.poly.map((p) => p[1])) - 12;
+        g.font = '600 18px Inter,system-ui,sans-serif'; const t = `${cov}% covered`, w = g.measureText(t).width + 16;
+        g.fillStyle = 'rgba(14,18,24,.85)'; g.fillRect(cx - w / 2, cy - 22, w, 28); g.fillStyle = '#f4b223'; g.textAlign = 'center'; g.fillText(t, cx, cy - 2); g.textAlign = 'start';
+      }
+    };
+    paint(false); const rgb = jpg(); paint(true); toDash({ task_id: d.task_id, final: true, rgb, ir: jpg() });
+    paint(kind[1] === 'bad');
+    if (job.clip && kind[1] !== 'bad') playVideo(); else stopClip();
+    el.classList.add('done');
+    q('.tt').textContent = 'Drone scan result';
+    q('.id').textContent = [d.task_id, d.asset_id].filter(Boolean).join(' · ');
+    q('.h1').textContent = span(ids);
+    q('.h2').textContent = kind[1] === 'bad' ? 'thermal' : cov != null ? `${cov}% covered` : 'RGB';
+    const fd = q('.fd'); fd.textContent = kind[0]; fd.className = 'fd ' + kind[1];
+    q('.kv').innerHTML = [[cov != null ? cov + '%' : '—', 'area covered'], [r.cracks ? 'Yes' : 'None', 'cracks'], [String(hot), 'hotspots']]
+      .map(([b, s]) => `<div><b>${b}</b><span>${s}</span></div>`).join('');
+    q('.note').textContent = 'Footage rendered from the virtual farm; result from the platform drone task.';
+    const bar = q('.bar'); bar.style.animationDuration = HOLD_MS + 'ms'; bar.style.animation = 'none'; void bar.offsetWidth; bar.style.animation = '';
+    show();
+    hideT = setTimeout(() => { if (my === gen) hide(); }, HOLD_MS);
+  }
+  function stop() { gen += 1; clearTimeout(hideT); hide(); }
+  function asked(m, own) { // a dashboard asks for a flight's frames
+    if (!m || m.type !== 'vsf:drone-shoot' || !m.task || !m.task.task_id) return;
+    const have = sent.get(m.task.task_id);
+    if (have && (have.clip || m.task.status !== 'completed')) { const msg = { ...have }; if (own && DASH) parent.postMessage(msg, location.origin); if (!own && bc) bc.postMessage(msg); if (have.final || m.task.status !== 'completed') return; }
+    if (job && job.id === m.task.task_id) { if (m.task.status !== 'completed' || el.classList.contains('done')) return; } // already filming it
+    if (m.task.status === 'in_progress') { if (own && DR.phase === 'docked' && Array.isArray(m.task.targets)) droneMission(m.task); return; }
+    if (m.task.status === 'completed' && (own || !have)) result(m.task);
+  }
+  addEventListener('message', (e) => { if (DASH && e.origin === location.origin && e.source === parent) asked(e.data, true); });
+  if (bc) bc.onmessage = (e) => asked(e.data, false);
+  return { start, result, stop, get el() { return el; } };
+})();
+
 /* ---------------- field assets: drone, robot, technician ---------------- */
 const DR = { phase: 'docked', targets: [], t: 0, task: null };
 async function droneMission(task) {
@@ -1294,6 +1555,7 @@ async function droneMission(task) {
   drone.rotation.set(0, -Math.PI / 2, 0);
   DR.phase = 'scan'; DR.from = b.x; DR.to = box.isEmpty() ? b.x - 18 : box.min.x - 1; DR.z = b.z; DR.t = 0;
   beam.visible = true;
+  droneScan.start(task);
 }
 async function droneReturn() {
   if (DR.phase === 'docked' || DR.phase === 'back') return;
@@ -1446,7 +1708,7 @@ bus.on('ev:task.started', (ev) => {
 bus.on('ev:task.completed', (ev) => {
   const d = ev.data;
   if (d.type === 'drone_inspection' || DR.task === d.task_id) {
-    droneReturn();
+    droneReturn(); droneScan.result(d);
     const f = d.result && d.result.finding;
     if (f === 'soiling' || f === 'shading') for (const id of (d.targets || []).map(normId)) confirmed[id] = f;
     paintStrings(); paintZone();
@@ -1454,7 +1716,7 @@ bus.on('ev:task.completed', (ev) => {
   }
   if (d.type === 'robot_cleaning' || RB.task === d.task_id) { robotReturn(true); for (const id of (d.targets || []).map(normId)) delete confirmed[id]; toast(`task.completed · ${d.task_id} cleaning`, 'ok'); }
 });
-bus.on('ev:task.failed', (ev) => { droneReturn(); robotReturn(false); toast(`task.failed · ${ev.data.task_id}`, 'warn'); });
+bus.on('ev:task.failed', (ev) => { if (DR.task === ev.data.task_id) droneScan.stop(); droneReturn(); robotReturn(false); toast(`task.failed · ${ev.data.task_id}`, 'warn'); });
 bus.on('ev:approval.requested', (ev) => toast(`approval.requested · ${ev.data.summary || ev.data.approval_id}`, 'warn'));
 bus.on('ev:approval.decided', (ev) => { const word = decisionOf(ev.data); toast(`approval.decided · ${ev.data.approval_id} ${word}`.trim(), word === 'approved' ? 'ok' : 'warn'); });
 bus.on('ev:alarm.raised', (ev) => toast(`alarm · ${ev.data.device_id} ${ev.data.name}`, 'warn'));
@@ -1519,7 +1781,7 @@ function resetScene() {
   for (const a of agents) { a.trace = []; a.bubble = null; a.path = []; a.arrive = null; a.lookAt = null; a.root.position.copy(a.home); a.yawNow = a.yawWant = a.yaw; renderBubble(a); }
   for (const k of Object.keys(confirmed)) delete confirmed[k];
   zone.visible = false; zoneEl.hidden = true; techHide();
-  drone.position.set(PAD.x, 0.6, PAD.z); drone.rotation.set(0, 0, 0); droneSpin = 0; beam.visible = false; DR.phase = 'docked';
+  drone.position.set(PAD.x, 0.6, PAD.z); drone.rotation.set(0, 0, 0); droneSpin = 0; beam.visible = false; DR.phase = 'docked'; droneScan.stop();
   RB.phase = 'parked'; robotPark(9);
   $('toasts').innerHTML = '';
   if (cardAgent) renderCard();
