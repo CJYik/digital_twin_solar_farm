@@ -70,6 +70,12 @@ test('Helio keeps the selected anomaly through Dashboard, Overview, and agent re
     await tab('Overview');
     await overview.locator('#clock').filter({hasText:/10:25.*INC-0001.*investigating/}).waitFor({state:'attached'});
     await overview.locator('#cName').filter({hasText:targets[0]}).waitFor({state:'attached'});
+    await page.getByRole('button', {name:'Open quick menu'}).click();
+    await page.getByRole('button', {name:'Story 1', exact:true}).locator('text').first().click();
+    await page.getByRole('button', {name:/Play the story/}).click();
+    await page.locator('#stCaption').waitFor();
+    await tab('Overview');
+    await overview.locator('#card.open #cName').filter({hasText:targets[0]}).waitFor({state:'attached'});
     await overview.locator('body').evaluate(() => window.__vsf.openInfo({kind:'string',id:'INV-09.PV09'}));
     await tab('Dashboard');
     await dash.locator('#iName').filter({hasText:targets[2]}).waitFor({state:'attached'});
