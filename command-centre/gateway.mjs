@@ -43,7 +43,7 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
-function readToken(env = process.env) {
+export function readToken(env = process.env) {
   if (env.VSF_TOKEN) return env.VSF_TOKEN;
   const file = env.VSF_CREDENTIALS;
   if (!file) throw new Error('Set VSF_TOKEN or VSF_CREDENTIALS (path to the backend var/credentials.json).');
@@ -75,6 +75,10 @@ const numericOnly = (u, names) => {
 };
 function agentTarget(method, reqUrl) {
   const u = new URL(reqUrl, 'http://x');
+  if ((method === 'GET' && u.pathname === '/agent/story') ||
+      (method === 'POST' && /^\/agent\/story\/(start|approvals\/APR-[0-9]+)$/.test(u.pathname))) {
+    return u.pathname.replace('/agent/story', '/api/story') + '?demo_persona_id=alice';
+  }
   if (u.pathname === '/agent/feed') {
     const q = method === 'GET' && numericOnly(u, ['limit', 'before']);
     if (!q) return null;

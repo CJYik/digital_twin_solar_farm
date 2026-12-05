@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const pin = JSON.parse(readFileSync(join(root, 'scripts', 'vsf-platform.json'), 'utf8'));
-const vendor = join(root, '.vendor', 'solar-farm');
+const vendor = resolve(process.env.VSF_PLATFORM_DIR || join(root, '.vendor', 'solar-farm'));
 const backend = join(vendor, pin.backend);
 const python = join(backend, '.venv', 'bin', 'python');
 const marker = join(vendor, '.vsf-installed');

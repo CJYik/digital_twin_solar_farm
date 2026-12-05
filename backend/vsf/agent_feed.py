@@ -91,12 +91,14 @@ def _item(db: sqlite3.Connection, seq: int, kind: str, time: str, incident_id: s
     return None
 
 
-def agent_feed(db: sqlite3.Connection, limit: int, before: int | None = None) -> FeedPage:
+def agent_feed(db: sqlite3.Connection, limit: int, before: int | None = None, *, incident: str | None = None) -> FeedPage:
     """Newest first. `before` pages back: pass the previous page's next_before."""
     marks = ", ".join("?" for _ in EVENT_TYPES)
+    scope = " AND incident_id=?" if incident else ""
+    params = (*EVENT_TYPES, before if before is not None else 2**62, *((incident,) if incident else ()), limit)
     rows = db.execute(
         f"SELECT seq, type, time, incident_id, payload FROM vsf_events WHERE type IN ({marks}) AND seq < ? "
-        "ORDER BY seq DESC LIMIT ?", (*EVENT_TYPES, before if before is not None else 2**62, limit)).fetchall()
+        f"{scope} ORDER BY seq DESC LIMIT ?", params).fetchall()
     items = [item for seq, kind, time, incident_id, payload in rows
              if (item := _item(db, seq, kind, time, incident_id, json.loads(payload).get("data") or {}))]
     return FeedPage(items=items, next_before=rows[-1][0] if len(rows) == limit else None)

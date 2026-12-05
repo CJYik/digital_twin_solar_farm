@@ -1,3 +1,4 @@
+import {displayNames} from './plain-language.js';
 // Helio · Storylines: a story is told over the live 3D farm, and the farm is the stage. The page keeps out of its way:
 // a slim bar on top, one short introduction, and while a story plays, one caption at a time (what is happening, in
 // plain words) with the agent who is speaking beside it, then a card with what it achieved. The full agent log is one
@@ -35,7 +36,7 @@ const PLANS = {
 export const demoSeconds = Math.ceil((STORY_ORDER.reduce((total, id) => total + PLANS[id].at(-1).at, 0)
   + (STORY_ORDER.length - 1) * TRANSITION_MS) / 1000);
 // what the farm page hides while a story is on: its clock bar, agent card, operator panel, hints and event toasts
-const FARM_CSS = 'body.story #ctrl,body.story #speeds,body.story #card,body.story #opPanel,body.story #hint,body.story #toasts,body.story #tip{display:none!important}';
+const FARM_CSS = 'body.story #farmCamera{left:50%;transform:translateX(-50%)}body.story #ctrl,body.story #speeds,body.story #card,body.story #opPanel,body.story #hint,body.story #toasts,body.story #tip{display:none!important}';
 const S = {mounted: false, id: 'dust', timer: null, ping: null, ready: false, pending: null, playback: null, incidents: [], feed: [], demo: undefined,
   menu: false, confirm: false, busy: false, chat: window.matchMedia('(min-width: 1001px)').matches};
 // the story playing now: its plan, how many steps have been shown, when it started, its chapter and what follows it
@@ -170,7 +171,7 @@ function bar(story) {
   const progress = R ? Math.round((R.sent / R.plan.length) * 100) : 0;
   return `<header class="st-bar"><span class="st-tag">${esc(story.tag)}</span><b class="st-name">${esc(story.title)}</b>
     ${story.steps.length ? `<span class="st-farm" id="stFarm"><span class="st-dot" data-on="${Boolean(R && !R.done) || Boolean(running)}"></span><b>${esc(farmTime(time))}</b><small>${mode}</small></span>` : ''}
-    ${dots(story)}<span class="st-ctl">${ctl}</span>${R ? `<i class="st-progress" style="--p:${progress}%"></i>` : ''}</header>`;
+    ${dots(story)}<span class="st-ctl">${ctl}<button type="button" class="st-btn" data-chat-story="${story.id}">Start live investigation</button></span>${R ? `<i class="st-progress" style="--p:${progress}%"></i>` : ''}</header>`;
 }
 
 /* ---------- view: the live farm menu ---------- */
@@ -249,7 +250,7 @@ function said(i) {
   const figure = evidenceFigure(plain.chart, esc);
   const tag = i.to ? `→ ${esc(NAMES[i.to] || i.to)}` : `${esc(KIND[i.kind] || 'Note')}${i.incident ? ` · ${esc(i.incident)}` : ''}`;
   return `<header>${avatar(i.agent)}<div><b>${esc(NAMES[i.agent] || i.agent)}</b><span>${tag}</span></div><time>${esc(clock(i.time))}</time></header>
-    <h3>${esc(plain.title)}</h3>${figure || (plain.points.length ? `<ul>${plain.points.map((p) => `<li>${esc(p)}</li>`).join('')}</ul>` : '')}`;
+    <h3>${esc(displayNames(plain.title))}</h3>${figure || (plain.points.length ? `<ul>${plain.points.map((p) => `<li>${esc(displayNames(p))}</li>`).join('')}</ul>` : '')}`;
 }
 function ending(story) {
   if (!R || !R.done) return '';
@@ -352,7 +353,7 @@ export function showStory(id) {
   if (next !== S.id) { S.confirm = false; S.menu = false; S.pending = null; stopReplay({quiet: true}); }
   S.id = next;
   farmStage(true); pingFarm();
-  if (!R) toFarm({action: 'focus', on: 'home'}); // a story opens on the whole farm
+  if (!R) toFarm({action: 'focus', on: 'home'});
   render(); refresh();
   clearInterval(S.timer);
   S.timer = setInterval(() => { if (document.body.dataset.tab === 'story') { farmStage(true); refresh(); } else clearInterval(S.timer); }, 3000);

@@ -51,6 +51,11 @@ def create_app(
         from .vsf.runtime import VsfService
 
         vsf = VsfService(db_path, VsfSettings.load(), limits=platform_limits)
+        story_id = os.environ.get("SOLAR_STORY_ID")
+        if story_id in ("dust", "crack", "rain"):
+            from .vsf.story_run import StoryRun
+            vsf.story = StoryRun(db_path, vsf.settings, story_id, os.environ["SOLAR_STORY_RUN_ID"],
+                                 model_ready=vsf.provider is not None)
     operations = OperationsRuntime(db_path, solar_mcp, operations_transport, limits, vsf=vsf.settings if vsf else None)
 
     @asynccontextmanager
@@ -68,6 +73,9 @@ def create_app(
                 await vsf.farm_clock.refresh(vsf.settings)
             async with solar_mcp.lifespan(), create_task_group() as tasks:
                 if vsf:
+                    if vsf.story:
+                        vsf.story.initialize()
+                        tasks.start_soon(vsf.story.drive)
                     tasks.start_soon(vsf.run)
                     tasks.start_soon(vsf.farm_clock.follow, vsf.settings)
                 tasks.start_soon(operations.run)
@@ -90,6 +98,8 @@ def create_app(
         return scope
 
     app.include_router(operations_router(db_path, inspection_scope, operations))
+    if vsf and vsf.story:
+        app.include_router(vsf.story.router(inspection_scope))
     app.include_router(connector_router(db_path, inspection_scope, operations.cancel_stale))
     app.include_router(vsf_router(vsf.settings if vsf else None, inspection_scope, vsf.status if vsf else None))
 

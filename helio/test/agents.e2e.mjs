@@ -150,21 +150,24 @@ test('the Agents tab lists the three agents and shows a run that stopped', async
   await page.close();
 });
 
-test('a message goes to the agent and its reply shows with record IDs marked', async () => {
+test('a direct reply shows a headline and plain names with the original available', async () => {
   runsRoute = true; chats.pe = [];
   const page = await openAgents();
   await page.click('#agList button[data-agent=pe]');
   await page.fill('#agInput', 'Anything abnormal right now?');
   await page.press('#agInput', 'Enter');
-  await page.locator('#agLog').getByText('Recheck at 15:06').waitFor({timeout: 10000});
+  await page.locator('#agLog').getByText('Recheck at 15:06', {exact:true}).waitFor({timeout: 10000});
   await page.locator('#agLog .ag-activity summary').last().click();
   await page.locator('#agLog .ag-activity[open]').getByText('Reply delivered').waitFor();
   assert.equal(posted.role, 'pe');
   assert.equal(posted.text, 'Anything abnormal right now?');
   assert.equal(posted.context_epoch, 3);
   assert.match(posted.client_message_id, /^[0-9a-f]{32}$/);
-  assert.deepEqual(await page.locator('.ag-card .ag-id').allTextContents(), ['INC-0001', 'VT-0001']);
-  assert.equal(await page.locator('.ag-card b').first().innerText(), 'INC-0001');
+  const card = page.locator('#agLog .ag-card');
+  assert.equal(await card.locator('h3').innerText(), 'Plant healthy.');
+  assert.match(await card.locator('ul').innerText(), /Case 1 stays open[\s\S]*Vendor ticket 1/);
+  await card.getByText('Their own words').click();
+  assert.match(await card.locator('details p').innerText(), /INC-0001[\s\S]*VT-0001/);
   assert.deepEqual(page.errors, []);
   await page.close();
 });
@@ -270,7 +273,7 @@ test('the group shows the chat and what the agents told each other, in farm-time
   chats.group = [groupTurn('g1', 'Is INV-09 back to normal?', [], '2026-12-05T03:20:00Z',
     {by: 'farm_manager', text: 'Yes. **INC-0002** can close.', at: '2026-12-05T03:21:30Z'},
     [{task: {requester_id: 'farm_manager', recipient_id: 'platform_engineer', brief: 'Has INV-09 recovered?', state: 'done'},
-      assignee_account: {summary: 'Recovered to 98% of baseline.', suggested_next_step: 'Close INC-0002.'}}])];
+      assignee_account: {summary: 'Recovered to 98% of expected output.', suggested_next_step: 'Close INC-0002.'}}])];
   feed = [
     {id: 'evt-9', seq: 9, time: '2026-12-05T11:09:00+08:00', incident_id: 'INC-0002', kind: 'decision', agent: 'mgr', to: null, text: 'Approve the cleaning.', ref: null},
     {id: 'evt-6', seq: 6, time: '2026-12-05T10:06:00+08:00', incident_id: 'INC-0002', kind: 'note', agent: 'pe', to: null, text: 'Six strings near 80%.', ref: null},
@@ -280,15 +283,15 @@ test('the group shows the chat and what the agents told each other, in farm-time
   const page = await openAgents(null);
   assert.equal(await page.locator('#agList button[aria-current=true] b').innerText(), 'Solar Operations');
   const log = page.locator('#agLog');
-  await log.getByText('Recovered to 98% of baseline.').waitFor();
+  await log.getByText('Recovered to 98% of expected output.').waitFor();
   const order = await log.locator('[data-at]').evaluateAll((els) => els.map((e) => e.dataset.who + ':' + e.dataset.kind));
   assert.deepEqual(order, ['pe:handoff', 'pe:note', 'mgr:decision', 'you:message', 'pe:consult', 'mgr:reply']);
   const handoff = log.locator('[data-kind=handoff]');
-  assert.match(await handoff.innerText(), /Platform Engineer[\s\S]*Field Ops Manager[\s\S]*Please inspect INV-09\.PV07–PV12\./);
+  assert.match(await handoff.innerText(), /Platform Engineer[\s\S]*Field Ops Manager[\s\S]*Please inspect Inverter 9, strings 7–12\./);
   // the same note twice in a row is shown once
   assert.equal(await log.getByText('Six strings near 80%.').count(), 1);
-  assert.match(await log.locator('[data-kind=consult]').innerText(), /Farm Manager asked[\s\S]*Has INV-09 recovered\?[\s\S]*Recovered to 98% of baseline\./);
-  assert.match(await log.locator('[data-kind=reply]').innerText(), /Farm Manager[\s\S]*INC-0002 can close\./);
+  assert.match(await log.locator('[data-kind=consult]').innerText(), /Farm Manager asked[\s\S]*Has Inverter 9 recovered\?[\s\S]*Recovered to 98% of expected output\./);
+  assert.match(await log.locator('[data-kind=reply]').innerText(), /Farm Manager[\s\S]*Case 2 can close\./);
   assert.deepEqual(page.errors, []);
   await page.close();
 });
@@ -302,7 +305,7 @@ test('a group message goes to whoever Replies names', async () => {
     assert.equal((await page.locator('#agReplies').textContent()).replace(/\s+/g, ' ').trim(), `Replies: ${who}`);
     await page.fill('#agInput', text);
     await page.press('#agInput', 'Enter');
-    await page.locator('#agLog').getByText('Recheck at 15:06').nth(chats.group.length - 1).waitFor({timeout: 10000});
+    await page.locator('#agLog').getByText('Recheck at 15:06', {exact:true}).nth(chats.group.length - 1).waitFor({timeout: 10000});
     return posted;
   };
   let sent = await ask('Farm Manager', 'Status?');
@@ -358,9 +361,9 @@ test('the group panel lists what needs you, what is open and what is closed, and
   await side.getByText('Needs your approval').waitFor();
   assert.equal(await side.locator('.ag-who p').innerText(), '1 needs you');
   assert.deepEqual(await side.locator('.ag-sec-h').allInnerTexts(), ['Needs you', 'Open', 'Closed']);
-  assert.match(await side.locator('[data-sec=needs]').innerText(), /T-0004[\s\S]*Needs your approval[\s\S]*10:09/);
-  assert.match(await side.locator('[data-sec=open]').innerText(), /INC-0001[\s\S]*M14 power deficit[\s\S]*Awaiting field/);
-  assert.match(await side.locator('[data-sec=closed]').innerText(), /T-0002[\s\S]*Drone inspection T-0002 finished/);
+  assert.match(await side.locator('[data-sec=needs]').innerText(), /Task 4[\s\S]*Needs your approval[\s\S]*10:09/);
+  assert.match(await side.locator('[data-sec=open]').innerText(), /Case 1[\s\S]*panel 14 power deficit[\s\S]*Awaiting field/);
+  assert.match(await side.locator('[data-sec=closed]').innerText(), /Task 2[\s\S]*Drone inspection Task 2 finished/);
   // the explanations of routing and of what the room shows are gone
   assert.doesNotMatch(await side.innerText(), /Who answers|Also shown here|Nobody named/);
   await page.click('#agMore');
@@ -562,4 +565,102 @@ test('without the connectors route the page says connectors are coming', async (
   await page.locator('#agSide').getByText('Connectors need the gateway route /agent/connectors (coming).').waitFor();
   settings = null;
   await page.close();
+});
+
+test('top-left story selection resets the run and waits for a prompt before delegating', async () => {
+  const page = await browser.newPage({viewport:{width:1440,height:900}});
+  let run = {id:'r1',story:'dust',phase:'ready',prompt:null,incident:null,approvals:[]};
+  const starts = [], decisions = [];
+  await page.route('**/demo/state', r => r.fulfill({json:{interactive:true,status:'running',story:run.story,run:run.id}}));
+  await page.route('**/demo/rewind', r => {
+    assert.deepEqual(r.request().postDataJSON(),{checkpoint:'story-rain'});
+    run = {...run,id:'r2',story:'rain'};
+    return r.fulfill({status:202,json:{status:'rewinding'}});
+  });
+  await page.route('**/agent/story', r => r.fulfill({json:run}));
+  await page.route('**/agent/story/start', r => {
+    starts.push(r.request().postDataJSON());
+    run.phase='running'; run.prompt=starts[0].prompt; run.incident='INC-0001';
+    return r.fulfill({json:run});
+  });
+  await page.route('**/agent/story/approvals/APR-0001', r => {
+    decisions.push(r.request().postDataJSON()); run.phase='done';run.approvals=[];
+    return r.fulfill({json:{}});
+  });
+  await page.goto(base+'/helio.html');
+  await page.getByText('Waiting for your request',{exact:true}).waitFor();
+  await page.click('#storyButton');
+  await page.getByRole('button',{name:'Story 3 · Rain on Inverter 9'}).click();
+  await page.waitForFunction(() => document.querySelector('#agLog h2')?.textContent==='Rain on Inverter 9');
+  assert.deepEqual(starts,[]);
+  await page.fill('#agInput','Explain our daily production in two sentences.');
+  await page.press('#agInput','Enter');
+  await page.waitForFunction(() => !document.querySelector('#agSend').disabled);
+  assert.equal(posted.text, 'Explain our daily production in two sentences.');
+  assert.deepEqual(starts, []);
+  await page.fill('#agInput','Can you check what happened on the farm?');
+  await page.getByRole('button',{name:'Start story investigation'}).click();
+  await page.getByText('Investigation in progress',{exact:true}).waitFor();
+  assert.deepEqual(starts,[{run_id:'r2',prompt:'Can you check what happened on the farm?'}]);
+  run.phase='approval';run.approvals=[{approval_id:'APR-0001',summary:'Paid field work',cost:450}];
+  await page.getByRole('button',{name:'Approve',exact:true}).click();
+  await page.getByText('Investigation complete',{exact:true}).waitFor();
+  assert.deepEqual(decisions,[{run_id:'r2',decision:'approve'}]);
+  await page.close();
+});
+
+test('live case activity stays above the composer and follows work, handoffs and waits', async () => {
+  const page = await browser.newPage({viewport:{width:1440,height:900}, reducedMotion:'reduce'});
+  const incident = 'INC-0001';
+  const run = {id:'activity',story:'rain',phase:'running',incident,approvals:[],feed:[]};
+  let worker = 'mgr', connected = true;
+  await page.route('**/demo/state', r => r.fulfill({json:{interactive:true,status:'running',run:run.id}}));
+  await page.route('**/agent/story', r => connected ? r.fulfill({json:run}) : r.fulfill({status:503,json:{}}));
+  await page.route('**/agent/chat/*/messages?*', r => r.fulfill({json:{turns:[],context_epoch:1}}));
+  await page.route('**/agent/runs/*?*', r => {
+    const role = new URL(r.request().url()).pathname.split('/').pop();
+    const runs = [{incident_id:role === worker ? incident : 'other',status:'running'},
+      {incident_id:incident,status:'running'}]; // an interrupted older run can still say running
+    return r.fulfill({json:{runs}});
+  });
+  await page.goto(base+'/helio.html');
+  const bar = page.locator('#agActivity');
+  await bar.getByText('Farm Manager is working').waitFor();
+  await page.fill('#agInput','My follow-up');
+  worker = 'pe';
+  run.feed = [{kind:'handoff',agent:'mgr',to:'pe',incident_id:incident,seq:1,
+    time:'2026-12-05T10:25:00+08:00',text:'Check the six strings.'}];
+  await bar.getByText('Platform Engineer is working').waitFor();
+  await bar.getByText('Last handoff · Farm Manager → Platform Engineer').waitFor();
+  assert.equal(await bar.locator('.ag-dots i').first().evaluate(el=>getComputedStyle(el).animationName),'none');
+  worker = null;
+  await bar.getByText('Waiting for the next case update').waitFor();
+  assert.equal(await bar.locator('.ag-dots').count(),0);
+  connected = false;
+  await bar.getByText('Reconnecting to live updates').waitFor();
+  connected = true; run.phase = 'approval';
+  await bar.getByText('Your approval is needed to continue').waitFor();
+  run.phase = 'done';
+  await bar.getByText('Investigation finished').waitFor();
+  assert.equal(await page.inputValue('#agInput'),'My follow-up');
+  await page.click('#agList button[data-agent=ops]');
+  assert.equal(await bar.isVisible(),false);
+  await page.close();
+});
+
+test('opening a saved story with an autonomous agent reply gets past Waking the agents', async () => {
+  const page = await browser.newPage();
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.route('**/demo/state', r => r.fulfill({json:{interactive:true,status:'running',story:'dust',run:'saved'}}));
+  await page.route('**/agent/story', r => r.fulfill({json:{
+    id:'saved',story:'dust',phase:'done',incident:'INC-0001',prompt:'Check the farm',
+    approvals:[],feed:[],replies:[{agent:'pe',time:'2026-12-05T11:20:00+08:00',kind:'reply',text:'The six strings have recovered.'}]
+  }}));
+  try {
+    await page.goto(base+'/helio.html');
+    await page.locator('#boot').waitFor({state:'detached',timeout:5500});
+    await page.locator('#agLog [data-kind=reply]').getByText('The six strings have recovered.',{exact:true}).waitFor();
+    assert.deepEqual(errors,[]);
+  } finally { await page.close(); }
 });
