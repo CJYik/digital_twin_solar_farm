@@ -1,5 +1,21 @@
 # Platform demo runbook
 
+## Prompt-started stories in Helio
+
+After installing the pinned platform and out-v3 data, set `VSF_DATA_DIR` to the dataset directory and
+`SOLAR_VSF_CREDENTIALS_FILE` to the role credentials file. Configure the model in the local `.env`.
+Run `npm run demo:stories` and open `http://127.0.0.1:8082/helio.html`. `PORT` selects a different
+gateway port. This launches a dedicated platform, agents backend, and supervisor on ports 8031, 8030,
+and 8092. Their private databases live under `data/story-demo`. The first use of each branch prepares a
+paused 09:45 MYT baseline from the dataset and can take several minutes.
+
+In **Stories** beside the sidebar toggle, choose **Dust on six strings**, **Cracked panel**, or
+**Rain on Inverter 9**. Each selection starts a fresh chat and resets this demo farm. Use **Start story investigation** to ask the Farm Manager to begin. You can type a custom brief first.
+Sending a message normally opens a live conversation with the selected agents. Follow the handoffs in Solar Operations. The farm advances
+between agent runs and waits when a decision belongs to the operator. Approve or reject the request
+in the conversation. The chat shows when the incident closes or the investigation hits a blocker.
+Story 3 runs the December `rain` branch. The recorded November walkthrough remains in Storylines.
+
 This runbook runs the three agents against the [Solar-Farm platform](https://github.com/khkam/Solar-Farm) on the
 out-v3 `main` scenario. It covers a rehearsal and a joint checkpoint, so a demo can restart from a known moment.
 It replaces the v1 shared-demo runbook, which drove the built-in simulator and was removed with it

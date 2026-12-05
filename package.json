@@ -15,6 +15,7 @@
     "prepare": "node scripts/install-hooks.mjs",
     "vsf:setup": "node scripts/vsf-platform.mjs setup",
     "vsf:serve": "node scripts/vsf-platform.mjs serve",
+    "demo:stories": "node scripts/story-demo.mjs",
     "test:apps": "node scripts/test.mjs apps"
   },
   "devDependencies": {

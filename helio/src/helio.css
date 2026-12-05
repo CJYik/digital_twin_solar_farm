@@ -550,3 +550,14 @@ body[data-tab=dashboard] :is(#dock,#topbar,#crumb,#page){display:none!important}
 #stories button:focus-visible{outline:2px solid var(--lime);outline-offset:2px}
 #stories #playAllStories{justify-content:space-between;color:var(--lime)!important}
 @media (max-width:899px){#stories{display:none}}
+#storyControl{position:fixed;top:22px;left:68px;z-index:12;color:#eef1f4;font:14px/1.4 Inter,system-ui,sans-serif}
+body.sbo #storyControl{left:280px}
+#storyControl button{font:inherit;color:inherit;cursor:pointer}
+#storyButton,#storyMenu,#storyNotice{background:#222630;border:1px solid #484d56;border-radius:11px;box-shadow:0 4px 16px #0003}
+#storyButton{min-height:40px;padding:0 14px}
+#storyMenu,#storyNotice{position:absolute;top:46px;left:0;width:250px;padding:14px;margin:0}
+#storyMenu h2{font-size:16px;margin:0}
+#storyMenu p{font-size:13px;margin:6px 0 10px;color:#bac1cd}
+#storyMenu button{display:block;text-align:left;width:100%;padding:9px;border:0;border-radius:6px;background:transparent}
+#storyMenu button:hover,#storyMenu button:focus-visible{background:#393e48}
+@media(max-width:899px){#storyControl,body.sbo #storyControl{left:12px;top:10px}}

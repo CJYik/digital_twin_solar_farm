@@ -66,6 +66,9 @@ def _scenario(incident: dict | None, wakes: Sequence[Wakeup], recovery: dict | N
                 if pattern.search(text):
                     return name
         trigger = incident.get("trigger") or {}
+        if trigger.get("kind") == "manual" and any(re.fullmatch(r"INV-\d+\.PV\d+\.M\d+", t)
+                                                    for t in incident.get("targets", []) if isinstance(t, str)):
+            return "module-repair"
         if trigger.get("kind") in TRIGGER_RULES:
             return TRIGGER_RULES[trigger["kind"]]
         return None
