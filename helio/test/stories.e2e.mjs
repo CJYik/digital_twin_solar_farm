@@ -127,7 +127,7 @@ test('the agents talk in a group chat with their faces, in plain language, and s
   await page.close();
 });
 
-test('the whole conversation stays in the chat, and each agent\'s own words are one click away', async () => {
+test('the replay shows each message once with its evidence', async () => {
   reset();
   const page = await openStory('dust', {replaySpeed: 20});
   await play(page).click();
@@ -137,8 +137,19 @@ test('the whole conversation stays in the chat, and each agent\'s own words are 
   assert.ok(await items.count() >= 10);
   assert.ok(await chat.locator('li.st-msg h3').count() >= 10, 'every message has a plain title');
   assert.equal(await page.locator('#stTyping').count(), 0, 'nobody is working once the case is closed');
-  await items.first().locator('summary').click();
-  assert.match(await items.first().innerText(), /MPPT|baseline/, "the agent's own words are kept");
+  const pending = chat.locator('.st-evidence').filter({hasText:'The robot finished at 10:44.'});
+  await pending.getByRole('img', {name:/Power as a percentage/}).waitFor({state:'attached'});
+  assert.equal(await pending.locator('.ev-measured').count(), 1);
+  assert.match(await pending.innerText(), /Before cleaning · ≈80%/);
+  assert.match(await pending.innerText(), /Waiting for comparable readings after cleaning/);
+  const recovered = chat.locator('.st-evidence').filter({hasText:'Six consecutive readings confirmed recovery.'});
+  const segments = await recovered.locator('.ev-measured').evaluateAll(lines =>
+    lines.map(line => ['x1','x2','y1'].map(attr => Number(line.getAttribute(attr)))));
+  assert.equal(segments.length, 2);
+  assert.ok(segments[0][1] < segments[1][0], 'the gap around cleaning stays blank');
+  assert.ok(segments[1][2] < segments[0][2], 'verified recovery plots above the earlier reading');
+  assert.match(await recovered.innerText(), /After cleaning · 100%/);
+  assert.equal(await chat.getByText('Their own words', {exact:true}).count(), 0);
   await page.getByRole('button', {name: 'Hide chat'}).click();
   assert.equal(await chat.isVisible(), false, 'the chat can be hidden to show the whole farm');
   await page.getByRole('button', {name: 'Show chat'}).click();

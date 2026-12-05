@@ -41,6 +41,14 @@ CREATE TABLE IF NOT EXISTS conversation_members (
     PRIMARY KEY (workspace_id, conversation_id, member_id),
     FOREIGN KEY (workspace_id, conversation_id) REFERENCES conversations(workspace_id, id)
 );
+CREATE TABLE IF NOT EXISTS deleted_chat_threads (
+    workspace_id TEXT NOT NULL,
+    conversation_id TEXT NOT NULL,
+    member_id TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, conversation_id, member_id),
+    FOREIGN KEY (workspace_id, conversation_id, member_id)
+        REFERENCES conversation_members(workspace_id, conversation_id, member_id)
+);
 CREATE TABLE IF NOT EXISTS conversation_turns (
     id TEXT PRIMARY KEY,
     workspace_id TEXT NOT NULL,
@@ -108,13 +116,15 @@ def initialize(path):
                     ))
 
 
-def list_conversations(db, workspace_id, caller_id):
+def list_conversations(db, workspace_id, caller_id, conversation_id=None):
     groups = db.execute("""
         SELECT c.* FROM conversations c JOIN conversation_members m
             ON m.workspace_id = c.workspace_id AND m.conversation_id = c.id
         WHERE c.workspace_id = ? AND m.member_id = ? AND m.kind = 'human'
-            AND c.audience IN ('workspace', ?) ORDER BY c.rowid
-    """, (workspace_id, caller_id, caller_id))
+            AND NOT EXISTS (SELECT 1 FROM deleted_chat_threads d WHERE d.workspace_id = m.workspace_id
+                AND d.conversation_id = m.conversation_id AND d.member_id = m.member_id)
+            AND c.audience IN ('workspace', ?) AND (? IS NULL OR c.id = ?) ORDER BY c.rowid
+    """, (workspace_id, caller_id, caller_id, conversation_id, conversation_id))
     return [OperationsGroup(id=group["id"], label=group["label"], audience=group["audience"], members=[
         GroupMember(**dict(member)) for member in db.execute("""
             SELECT m.member_id AS id, coalesce(p.label, r.label) AS label, m.kind
@@ -127,11 +137,43 @@ def list_conversations(db, workspace_id, caller_id):
 
 
 def require_conversation(db, scope, conversation_id):
-    group = next((group for group in list_conversations(db, scope.workspace_id, scope.persona.id)
+    group = next((group for group in list_conversations(db, scope.workspace_id, scope.persona.id, conversation_id)
                   if group.id == conversation_id), None)
     if group is None or not scope.allows(scope.workspace_id, CHAT_SOURCE):
         raise ChatError(404, "Conversation unavailable for this demo persona.")
     return group
+
+
+def chat_threads(db, scope, base_id, *, create=False, remove=None):
+    base = require_conversation(db, scope, base_id)
+    if "--" in base_id:
+        raise ChatError(422, "Choose a team or direct conversation.")
+    prefix = base_id + "--"
+    if remove is not None:
+        thread_id = prefix + remove
+        require_conversation(db, scope, thread_id)
+        db.execute("INSERT INTO deleted_chat_threads VALUES (?, ?, ?)", (scope.workspace_id, thread_id, scope.persona.id))
+    rows = db.execute("""
+        SELECT c.id, c.label, d.member_id AS deleted FROM conversations c JOIN conversation_members m
+          ON m.workspace_id = c.workspace_id AND m.conversation_id = c.id
+        LEFT JOIN deleted_chat_threads d ON d.workspace_id = m.workspace_id
+          AND d.conversation_id = m.conversation_id AND d.member_id = m.member_id
+        WHERE c.workspace_id = ? AND m.member_id = ? AND m.kind = 'human'
+          AND c.audience = ? AND substr(c.id, 1, length(?)) = ? ORDER BY c.rowid
+    """, (scope.workspace_id, scope.persona.id, base.audience, prefix, prefix)).fetchall()
+    threads = [{"id": base.id, "label": "Original conversation"}]
+    threads.extend({"id": row["id"], "label": row["label"]} for row in rows if row["deleted"] is None)
+    if not create:
+        return threads
+    thread = {"id": prefix + uuid4().hex, "label": f"Conversation {len(rows) + 2}"}
+    db.execute("INSERT INTO conversations (workspace_id, id, label, audience) VALUES (?, ?, ?, ?)",
+               (scope.workspace_id, thread["id"], thread["label"], base.audience))
+    db.execute("""
+        INSERT INTO conversation_members (workspace_id, conversation_id, member_id, kind)
+        SELECT workspace_id, ?, member_id, kind FROM conversation_members
+        WHERE workspace_id = ? AND conversation_id = ?
+    """, (thread["id"], scope.workspace_id, base.id))
+    return [*threads, thread]
 
 
 def read_receipt(raw, audience):

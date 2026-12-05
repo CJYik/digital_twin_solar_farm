@@ -61,7 +61,7 @@ const proxied = (p) => p.startsWith('/api/v1/') || p === '/health' || p === '/ad
 
 // solar-agents' agent ids by platform role; chat is the operator Alice's direct-message thread with the agent.
 const AGENT_ID = { pe: 'platform_engineer', ops: 'field_ops_manager', mgr: 'farm_manager' };
-const CHAT_PATH = /^\/agent\/chat\/([a-z]+)\/messages$/, READ_PATH = /^\/agent\/(profile|runs)\/([a-z]+)$/;
+const CHAT_PATH = /^\/agent\/chat\/(group|mgr|pe|ops)\/(threads|messages)$/, READ_PATH = /^\/agent\/(profile|runs)\/([a-z]+)$/;
 const SETTINGS_PATH = /^\/agent\/settings\/([a-z]+)$/;
 // /agent/connectors and up to four plain path segments below it (ids, actions, artifact file names)
 const CONNECTORS_PATH = /^\/agent\/connectors((?:\/(?!\.{1,2}(?:\/|$))[A-Za-z0-9._-]{1,128}){0,4})$/;
@@ -100,24 +100,28 @@ function agentTarget(method, reqUrl) {
     if (method !== 'GET') return null;
     return `/api/inspection-media/imports?${asAlice(u)}`;
   }
-  if (u.pathname === '/agent/chat/group/messages') {
-    if (method !== 'GET' && method !== 'POST') return null;
-    u.searchParams.set('demo_persona_id', 'alice');
-    return `/api/conversations/solar-operations/messages?${u.searchParams}`;
+  const chat = CHAT_PATH.exec(u.pathname);
+  if (chat) {
+    let id = chat[1] === 'group' ? 'solar-operations' : 'dm-alice-' + AGENT_ID[chat[1]];
+    const thread = u.searchParams.get('thread');
+    if (method === 'DELETE' && chat[2] === 'threads' && /^[a-f0-9]{32}$/.test(thread || '')) {
+      return `/api/conversations/${id}/threads/${thread}?demo_persona_id=alice`;
+    }
+    if (!['GET', 'POST'].includes(method)) return null;
+    if (thread !== null) {
+      if (chat[2] !== 'messages' || !/^[a-f0-9]{32}$/.test(thread)) return null;
+      id += '--' + thread;
+      u.searchParams.delete('thread');
+    }
+    return `/api/conversations/${id}/${chat[2]}?${asAlice(u)}`;
   }
-  const chat = CHAT_PATH.exec(u.pathname), read = READ_PATH.exec(u.pathname);
-  const key = chat ? chat[1] : read && read[2];
-  const role = key && Object.hasOwn(AGENT_ID, key) && AGENT_ID[key];
-  if (!role || (read && method !== 'GET') || (chat && method !== 'GET' && method !== 'POST')) return null;
+  const read = READ_PATH.exec(u.pathname);
+  const role = read && Object.hasOwn(AGENT_ID, read[2]) && AGENT_ID[read[2]];
+  if (!role || method !== 'GET') return null;
   if (read && read[1] === 'profile') return `/api/agents/${role}/profile?demo_persona_id=alice`;
-  if (read) {
-    // run history: only a numeric limit passes through
-    const limit = u.searchParams.get('limit');
-    if (limit !== null && !/^\d{1,4}$/.test(limit)) return null;
-    return `/api/agents/${role}/runs?${limit !== null ? `limit=${limit}&` : ''}demo_persona_id=alice`;
-  }
-  u.searchParams.set('demo_persona_id', 'alice');
-  return `/api/conversations/dm-alice-${role}/messages?${u.searchParams}`;
+  const limit = u.searchParams.get('limit');
+  if (limit !== null && !/^\d{1,4}$/.test(limit)) return null;
+  return `/api/agents/${role}/runs?${limit !== null ? `limit=${limit}&` : ''}demo_persona_id=alice`;
 }
 
 function forward(req, res, upstream, upPath, headers, failure) {

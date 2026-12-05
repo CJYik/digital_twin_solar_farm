@@ -8,7 +8,7 @@ import {displayNames} from './plain-language.js';
 // The "Live farm" menu drives the platform clock, and "Restart from 09:45" asks the demo supervisor (behind the
 // gateway's /demo/*) to rewind the farm and the agents.
 import CSS from './stories.css';
-import {evidenceFigure} from './story-evidence.js';
+import {storyCardBody} from './story-evidence.js';
 import RAIN from './replays/rain-2026-12-05.json';
 import DUST from './replays/dust-2026-12-05.json';
 import CRACK from './replays/cracked-panel-2026-12-05.json';
@@ -247,10 +247,9 @@ function caption(story) {
 }
 function said(i) {
   const plain = i.plain || {title: i.text, points: []};
-  const figure = evidenceFigure(plain.chart, esc);
   const tag = i.to ? `→ ${esc(NAMES[i.to] || i.to)}` : `${esc(KIND[i.kind] || 'Note')}${i.incident ? ` · ${esc(i.incident)}` : ''}`;
   return `<header>${avatar(i.agent)}<div><b>${esc(NAMES[i.agent] || i.agent)}</b><span>${tag}</span></div><time>${esc(clock(i.time))}</time></header>
-    <h3>${esc(displayNames(plain.title))}</h3>${figure || (plain.points.length ? `<ul>${plain.points.map((p) => `<li>${esc(displayNames(p))}</li>`).join('')}</ul>` : '')}`;
+    ${storyCardBody(plain, text => esc(displayNames(text)), esc)}`;
 }
 function ending(story) {
   if (!R || !R.done) return '';
@@ -273,8 +272,7 @@ function chat() {
   const group = ['mgr', 'pe', 'ops'].map((k) => avatar(k)).join('');
   return `<section class="st-glass st-chat" id="stChat" aria-label="Solar Operations group chat"><header class="st-chat-head"><span class="st-stack">${group}</span>
     <div><b>Solar Operations</b><span>${items.length} messages · the three agents</span></div></header>
-    <div class="st-workers">${rows}</div><ol>${items.map((i) => `<li class="st-msg${i.seq > fresh ? ' new' : ''}" data-seq="${i.seq}" data-agent="${esc(i.agent)}" style="--ac:${COLORS[i.agent] || '#8a94a3'}">${said({...i, incident: R.rec.incident_id})}
-      <details><summary>Their own words</summary><p>${esc(i.text)}</p></details></li>`).join('')}
+    <div class="st-workers">${rows}</div><ol>${items.map((i) => `<li class="st-msg${i.seq > fresh ? ' new' : ''}" data-seq="${i.seq}" data-agent="${esc(i.agent)}" style="--ac:${COLORS[i.agent] || '#8a94a3'}">${said({...i, incident: R.rec.incident_id})}</li>`).join('')}
     </ol></section>`;
 }
 
@@ -292,11 +290,9 @@ function render() {
     if (el.dataset.html === html[r]) continue;
     const list = el.querySelector('.st-chat ol'), keep = list?.scrollTop ?? 0, atEnd = list ? list.scrollHeight - keep - list.clientHeight < 40 : true;
     const expandedWorkers = [...el.querySelectorAll('[data-worker][open]')].map(d => d.dataset.worker);
-    const open = new Set([...el.querySelectorAll('[data-seq] details[open]')].map((d) => d.closest('[data-seq]')?.dataset.seq));
     el.dataset.html = html[r];
     el.innerHTML = html[r];
     for (const key of expandedWorkers) el.querySelector(`[data-worker="${key}"]`)?.setAttribute('open', '');
-    for (const s of open) el.querySelector(`[data-seq="${s}"] details`)?.setAttribute('open', '');
     const again = el.querySelector('.st-chat ol');
     if (again && list) again.scrollTop = atEnd ? again.scrollHeight : keep;
   }

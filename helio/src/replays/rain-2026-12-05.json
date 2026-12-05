@@ -110,19 +110,12 @@
       "Past dirt buildup supports an inspection, but the cause remains unknown."
      ],
      "chart": {
-      "title": "Six strings · output vs baseline",
-      "scale": 100,
-      "unit": "%",
-      "rows": [
+      "title": "Power from six panel strings",
+      "windows": [
        {
-        "label": "Baseline",
-        "value": 100,
-        "muted": true
-       },
-       {
-        "label": "Six affected strings",
-        "value": 80,
-        "muted": false
+        "from": "10:00",
+        "to": "10:25",
+        "percent": 80
        }
       ],
       "note": "Six comparable five-minute samples triggered the investigation."
