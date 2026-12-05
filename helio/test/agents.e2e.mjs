@@ -222,14 +222,23 @@ test('the list, chat and profile sit side by side, left to right, in the window'
   await page.waitForFunction(() => document.querySelector('.ag-rail').getBoundingClientRect().x === 0);
   const box = async (sel) => page.locator(sel).boundingBox();
   const [list, chat, side] = [await box('.ag-rail'), await box('.ag-chat'), await box('#agSide')];
-  assert.equal(list.x, 0); assert.equal(list.y, 0); assert.equal(list.height, 900);
+  const bar = await box('.rm-bar');
+  assert.equal(list.x, 0); assert.equal(list.y, bar.y + bar.height); assert.equal(list.height + list.y, 900);
   assert.equal(chat.x, list.x + list.width); assert.ok(chat.width >= 560, `chat is ${chat.width}px wide`);
   assert.equal(side.x, chat.x + chat.width); assert.equal(Math.round(side.x + side.width), 1440);
   await page.close();
 });
 
-test('the quick menu overlays Agents without shifting the list', async () => {
+test('the labelled top-left menu opens over Agents without shifting the list', async () => {
   const page = await openAgents();
+  const menu = page.getByRole('button', {name:'Open quick menu'});
+  assert.equal(await menu.innerText(),'Menu');
+  assert.equal(await page.locator('#rm-location').innerText(),'Agents');
+  for (const width of [390,1440]) {
+    await page.setViewportSize({width,height:900});
+    const box = await menu.boundingBox();
+    assert.ok(box.x <= 16 && box.y <= 12 && box.height >= 44);
+  }
   await page.getByRole('button', {name:'Open quick menu'}).click();
   await page.getByRole('button', {name:'Agents, current'}).waitFor();
   assert.equal((await page.locator('.ag-rail').boundingBox()).x, 0);

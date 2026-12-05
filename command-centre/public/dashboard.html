@@ -499,10 +499,6 @@ body{overflow:auto}
 .row2{flex:none!important}
 .row2>.card{min-height:330px}
 .fig{min-height:190px}
-#mapCard[hidden],#exploreFarm[hidden]{display:none!important}
-#mapCard:not(.with-map){min-height:0}
-#mapCard:not(.with-map) .map{height:auto!important;background:transparent!important}
-#mapCard:not(.with-map) .info{position:static;width:100%}
 .mapcard [hidden]{display:none!important}
 #mapFrame{position:absolute;inset:0;width:100%;height:100%;border:0;display:block}
 .map .hint3d{z-index:2;pointer-events:none}
@@ -543,7 +539,6 @@ body{overflow:auto}
    <span class="hc" id="hInc"><i style="background:var(--dim)"></i><span>Incidents</span></span>
    <span class="hc" id="hNext" title="Refresh dashboard data every 5 minutes"><svg class="ring" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle cx="10" cy="10" r="8" fill="none" stroke="rgba(255,255,255,.12)" stroke-width="2.5"/><circle id="cd" cx="10" cy="10" r="8" fill="none" stroke="#4cc3dd" stroke-width="2.5" stroke-dasharray="50.3" stroke-dashoffset="0" transform="rotate(-90 10 10)"/></svg><span>Next data <b class="mono" id="cdt">–</b></span></span>
    <button class="hc tog" id="srcBtn" type="button" aria-pressed="false">Data sources</button>
-   <button type="button" class="hc tog" id="exploreFarm" hidden>Explore in 3D</button>
    <button id="closeDash" type="button" aria-label="Back to 3D farm"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3L5 8l5 5" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg><span>3D farm</span></button>
   </div>
  </header>
@@ -593,15 +588,15 @@ body{overflow:auto}
 
  <!-- CENTRE -->
  <div class="col centre">
-  <div class="card mapcard" id="mapCard" hidden>
-   <h2 id="mapHeading"><span id="mapTitle">Selected equipment</span>
-    <span class="maptools" hidden><button type="button" data-mode="panel" aria-pressed="true">Panels</button><button type="button" data-mode="heat" aria-pressed="false">Output vs baseline</button><button type="button" data-focus="issue">Fly to issue</button><button type="button" data-focus="all">Whole plant</button></span>
+  <div class="card mapcard" id="mapCard">
+   <h2 id="mapHeading"><span id="mapTitle">Live 3D plant</span>
+    <span class="maptools"><button type="button" data-mode="panel" aria-pressed="true">Panels</button><button type="button" data-mode="heat" aria-pressed="false">Output vs baseline</button><button type="button" data-focus="issue">Fly to issue</button><button type="button" data-focus="all">Whole plant</button></span>
    </h2>
    <div class="map" id="map"><div class="mtip" id="mtip"></div>
-    <div class="hint3d" id="hint3d" hidden>Click any panel, inverter, battery or the grid meter</div>
+    <div class="hint3d" id="hint3d">Click any panel, inverter, battery or the grid meter</div>
     <aside class="info" id="info" aria-label="Selected equipment" aria-hidden="true"><div class="ih"><div><div class="ik" id="iKind"></div><h3 id="iName"></h3></div><button class="x" id="iClose" type="button" aria-label="Close details"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button></div><span class="pill" id="iPill"></span><div class="ib" id="iBody"></div><div class="ia"><button type="button" id="iAsk">Ask the Farm Manager about this</button></div></aside>
    </div>
-   <div class="maplegend" hidden><span><i style="background:#3d64b4"></i>Healthy string</span><span><i style="background:#ffb03a"></i>Below own baseline</span><span><i style="background:#2a2f38"></i>No data</span><span><i style="background:#ffc23d;border-radius:50%;width:8px;height:8px"></i>Energy to the grid</span><span id="legendDrone"></span></div>
+   <div class="maplegend"><span><i style="background:#3d64b4"></i>Healthy string</span><span><i style="background:#ffb03a"></i>Below own baseline</span><span><i style="background:#2a2f38"></i>No data</span><span><i style="background:#ffc23d;border-radius:50%;width:8px;height:8px"></i>Energy to the grid</span><span id="legendDrone"></span></div>
    <div class="src"><b>GET /plants/{id}/devices/realtime?type=inverter</b> · <b>GET /devices/{inv}/strings</b> ×12 → baseline_ratio, status · <b>GET /strings/{id}/optimizers</b></div>
   </div>
   <div class="row2">

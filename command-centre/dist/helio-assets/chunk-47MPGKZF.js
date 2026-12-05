@@ -1,26 +1,26 @@
-var j={INC:"Case",APR:"Approval",T:"Task",VT:"Vendor ticket",ISO:"Isolation",CMD:"Command",HI:"Past case",HT:"Past task",RPT:"Report",ANO:"Alert",ALM:"Alarm"};function R(r){return String(r??"").replace(/`((?:INV-|PV|INC-|APR-|VT-|HT-|HI-|T-|D-|R-)\w+(?:[.–-]\w+)*)`/g,"$1").replace(/\bINV-(\d+)\.PV(\d+)\s*[–—-]\s*INV-\1\.PV(\d+)\b/gi,(e,t,i,s)=>`Inverter ${+t}, strings ${+i}\u2013${+s}`).replace(/\bINV-(\d+)(?:\.\s*|[’']s\s+|\s*[·,/]\s*|\s+)(?:strings?\s+)?PV(\d+)(?:\s*[-–—]\s*(?:PV)?(\d+))?(?:\.M(\d+))?(?:\s+strings?\b)?/gi,(e,t,i,s,n)=>`Inverter ${+t}, ${s?"strings":"string"} ${+i}${s?"\u2013"+Number(s):""}${n?", panel "+Number(n):""}`).replace(/\bINV-(\d+)\b/gi,(e,t)=>"Inverter "+Number(t)).replace(/\bPV(\d+)\s*[-–—]\s*PV(\d+)(?:\s+strings?\b)?/gi,(e,t,i)=>`strings ${+t}\u2013${+i}`).replace(/\bM(\d+)\b/g,(e,t)=>"panel "+Number(t)).replace(/\bPV(\d+)\b/g,(e,t)=>"string "+Number(t)).replace(/\bHT-(\d+)-(\d+)\b/g,(e,t,i)=>`past task ${+i} for case ${+t}`).replace(/\b(INC|APR|VT|ISO|CMD|HI|HT|RPT|ANO|ALM|T)-(\d+)\b/g,(e,t,i)=>j[t]+" "+Number(i)).replace(/\b(?:drone\s+)?D-(\d+)\b/gi,(e,t)=>"drone "+Number(t)).replace(/\b(?:cleaning robot\s+|robot\s+)?R-(\d+)\b/gi,(e,t)=>"cleaning robot "+Number(t)).replace(/\b(?:PE|pe)\b/g,"Platform Engineer").replace(/\bmgr\b/gi,"Farm Manager").replace(/\bops\b(?!\s+manager)/gi,(e,t,i)=>/field\s$/i.test(i.slice(0,t))?e:"Field Ops").replace(/\bMYR\s*/g,"RM").replace(/\bsoiling-related\b/gi,"dirt-related").replace(/\blocalized soiling\b/gi,"dirt on the affected panels").replace(/\bsoiling\b/gi,"dirt on the panels").replace(/\bat ~(?=\d)/g,"at about ").replace(/\bof baseline\b/gi,"of expected output").replace(/\bpost-window readings\b/gi,"readings after the forecast window").replace(/\b(?:a )?baseline ratio of (\d+(?:\.\d+)?)\b/gi,(e,t)=>`output at ${+(Number(t)*100).toFixed(3)}% of the expected level`).replace(/\bcomparable five-minute timestamps\b/gi,"comparable five-minute readings").replace(/\birradiance\b/gi,"sunlight level")}var _=new Intl.Segmenter("en",{granularity:"sentence"});function z(r,e="Update"){let i=R(r).trim().split(/\n+/).flatMap(n=>{let o=n.replace(/^\s*(?:#{1,6}\s+|[-*•]\s+|\d+[.)]\s+)/,"").trim();return[..._.segment(o)].flatMap(l=>l.segment.split(/;\s+(?=\S)/)).map(l=>l.trim()).filter(Boolean)}),s=i[0]||"";return s&&(s.length<=90||i.length===1&&s.length<=120)?{title:s,points:i.slice(1)}:{title:e,points:i}}var M=`.st-evidence{margin:10px 0 0;padding:12px;border:1px solid rgba(255,255,255,.14);border-radius:10px;background:#151c1a}\r
-.st-evidence figcaption{font-size:12px;font-weight:650;color:#ecf1ea}\r
-.ev-row{margin-top:9px}\r
-.ev-row>div:first-child,.ev-check>span{font-size:11.5px;line-height:1.4;color:#c5cec8}\r
-.ev-row>div:first-child{display:flex;justify-content:space-between;gap:8px}\r
-.ev-row b{font-variant-numeric:tabular-nums;font-weight:650;color:#f0f5f1}\r
-.ev-track{height:7px;margin-top:4px;border-radius:3px;background:#36423e;overflow:hidden}\r
-.ev-track i{display:block;height:100%;background:#8ecf83}\r
-.ev-track i.reference{background:#92a6a1}\r
-.ev-track.pending{border:1px dashed #84928b;background:none}\r
-.st-evidence p{margin:10px 0 0;color:#d3dcd5;font-size:12px;line-height:1.4}\r
-.ev-check{margin-top:9px}.ev-check>div{display:flex;gap:3px;margin-top:3px}\r
-.ev-check i{height:5px;flex:1;border-radius:2px;background:#38453e}.ev-check i.observed{background:#8ecf83}\r
-@media(min-width:1101px){.st-msg .st-evidence{margin-left:44px}}\r
-\r
-.ev-timeline{display:block;width:100%;margin-top:7px}\r
-.ev-timeline text{fill:#c5cec8;font:12px system-ui,sans-serif;font-variant-numeric:tabular-nums}\r
-.ev-timeline .ev-value{fill:#b6e6ac;font-weight:650}\r
-.ev-timeline .ev-event{fill:#e7cfa9;font-weight:600}\r
-.ev-grid{stroke:#36423e}.ev-expected{stroke:#a1b2ad;stroke-width:1;stroke-dasharray:4 4}\r
-.ev-measured{stroke:#8ecf83;stroke-width:3;stroke-linecap:round}\r
-.ev-cleaned{stroke:#e7bb77;stroke-width:1;stroke-dasharray:2 3}\r
-.ag-summary .st-evidence{max-width:480px}\r
+var j={INC:"Case",APR:"Approval",T:"Task",VT:"Vendor ticket",ISO:"Isolation",CMD:"Command",HI:"Past case",HT:"Past task",RPT:"Report",ANO:"Alert",ALM:"Alarm"};function R(r){return String(r??"").replace(/`((?:INV-|PV|INC-|APR-|VT-|HT-|HI-|T-|D-|R-)\w+(?:[.–-]\w+)*)`/g,"$1").replace(/\bINV-(\d+)\.PV(\d+)\s*[–—-]\s*INV-\1\.PV(\d+)\b/gi,(e,t,i,s)=>`Inverter ${+t}, strings ${+i}\u2013${+s}`).replace(/\bINV-(\d+)(?:\.\s*|[’']s\s+|\s*[·,/]\s*|\s+)(?:strings?\s+)?PV(\d+)(?:\s*[-–—]\s*(?:PV)?(\d+))?(?:\.M(\d+))?(?:\s+strings?\b)?/gi,(e,t,i,s,n)=>`Inverter ${+t}, ${s?"strings":"string"} ${+i}${s?"\u2013"+Number(s):""}${n?", panel "+Number(n):""}`).replace(/\bINV-(\d+)\b/gi,(e,t)=>"Inverter "+Number(t)).replace(/\bPV(\d+)\s*[-–—]\s*PV(\d+)(?:\s+strings?\b)?/gi,(e,t,i)=>`strings ${+t}\u2013${+i}`).replace(/\bM(\d+)\b/g,(e,t)=>"panel "+Number(t)).replace(/\bPV(\d+)\b/g,(e,t)=>"string "+Number(t)).replace(/\bHT-(\d+)-(\d+)\b/g,(e,t,i)=>`past task ${+i} for case ${+t}`).replace(/\b(INC|APR|VT|ISO|CMD|HI|HT|RPT|ANO|ALM|T)-(\d+)\b/g,(e,t,i)=>j[t]+" "+Number(i)).replace(/\b(?:drone\s+)?D-(\d+)\b/gi,(e,t)=>"drone "+Number(t)).replace(/\b(?:cleaning robot\s+|robot\s+)?R-(\d+)\b/gi,(e,t)=>"cleaning robot "+Number(t)).replace(/\b(?:PE|pe)\b/g,"Platform Engineer").replace(/\bmgr\b/gi,"Farm Manager").replace(/\bops\b(?!\s+manager)/gi,(e,t,i)=>/field\s$/i.test(i.slice(0,t))?e:"Field Ops").replace(/\bMYR\s*/g,"RM").replace(/\bsoiling-related\b/gi,"dirt-related").replace(/\blocalized soiling\b/gi,"dirt on the affected panels").replace(/\bsoiling\b/gi,"dirt on the panels").replace(/\bat ~(?=\d)/g,"at about ").replace(/\bof baseline\b/gi,"of expected output").replace(/\bpost-window readings\b/gi,"readings after the forecast window").replace(/\b(?:a )?baseline ratio of (\d+(?:\.\d+)?)\b/gi,(e,t)=>`output at ${+(Number(t)*100).toFixed(3)}% of the expected level`).replace(/\bcomparable five-minute timestamps\b/gi,"comparable five-minute readings").replace(/\birradiance\b/gi,"sunlight level")}var _=new Intl.Segmenter("en",{granularity:"sentence"});function z(r,e="Update"){let i=R(r).trim().split(/\n+/).flatMap(n=>{let o=n.replace(/^\s*(?:#{1,6}\s+|[-*•]\s+|\d+[.)]\s+)/,"").trim();return[..._.segment(o)].flatMap(l=>l.segment.split(/;\s+(?=\S)/)).map(l=>l.trim()).filter(Boolean)}),s=i[0]||"";return s&&(s.length<=90||i.length===1&&s.length<=120)?{title:s,points:i.slice(1)}:{title:e,points:i}}var M=`.st-evidence{margin:10px 0 0;padding:12px;border:1px solid rgba(255,255,255,.14);border-radius:10px;background:#151c1a}
+.st-evidence figcaption{font-size:12px;font-weight:650;color:#ecf1ea}
+.ev-row{margin-top:9px}
+.ev-row>div:first-child,.ev-check>span{font-size:11.5px;line-height:1.4;color:#c5cec8}
+.ev-row>div:first-child{display:flex;justify-content:space-between;gap:8px}
+.ev-row b{font-variant-numeric:tabular-nums;font-weight:650;color:#f0f5f1}
+.ev-track{height:7px;margin-top:4px;border-radius:3px;background:#36423e;overflow:hidden}
+.ev-track i{display:block;height:100%;background:#8ecf83}
+.ev-track i.reference{background:#92a6a1}
+.ev-track.pending{border:1px dashed #84928b;background:none}
+.st-evidence p{margin:10px 0 0;color:#d3dcd5;font-size:12px;line-height:1.4}
+.ev-check{margin-top:9px}.ev-check>div{display:flex;gap:3px;margin-top:3px}
+.ev-check i{height:5px;flex:1;border-radius:2px;background:#38453e}.ev-check i.observed{background:#8ecf83}
+@media(min-width:1101px){.st-msg .st-evidence{margin-left:44px}}
+
+.ev-timeline{display:block;width:100%;margin-top:7px}
+.ev-timeline text{fill:#c5cec8;font:12px system-ui,sans-serif;font-variant-numeric:tabular-nums}
+.ev-timeline .ev-value{fill:#b6e6ac;font-weight:650}
+.ev-timeline .ev-event{fill:#e7cfa9;font-weight:600}
+.ev-grid{stroke:#36423e}.ev-expected{stroke:#a1b2ad;stroke-width:1;stroke-dasharray:4 4}
+.ev-measured{stroke:#8ecf83;stroke-width:3;stroke-linecap:round}
+.ev-cleaned{stroke:#e7bb77;stroke-width:1;stroke-dasharray:2 3}
+.ag-summary .st-evidence{max-width:480px}
 `;var N=document.createElement("style");N.textContent=M;document.head.append(N);function F(r,e){let t=new Intl.NumberFormat("en",{maximumFractionDigits:1});return r.rows.map(({label:i,value:s,approx:n,muted:o})=>{let l=Number.isFinite(s),u=l?Math.min(100,Math.max(0,s/r.scale*100)):0,c=l?(n?"\u2248":"")+t.format(s)+e(r.unit):"Awaiting readings";return`<div class="ev-row"><div><span>${e(i)}</span><b>${c}</b></div>
       <div class="ev-track${l?"":" pending"}" aria-hidden="true"><i class="${o?"reference":""}" style="width:${u}%"></i></div></div>`}).join("")}function $(r){let[e,t]=r.split(":").map(Number);return e*60+t}function H(r,e){let{windows:t,cleanedAt:i}=r,s=t[0].from,n=t.at(-1).to,o=i&&i>n?i:n,l=$(s),u=$(o)-l,c=34,h=348,p=a=>c+(h-c)*($(a)-l)/u,V=Math.max(100,...t.map(a=>a.percent)),f=a=>102-57*a/V,S=[0,100].map(a=>`<line class="${a===100?"ev-expected":"ev-grid"}" x1="${c}" x2="${h}" y1="${f(a)}" y2="${f(a)}"/>
     <text x="${c-5}" y="${f(a)+4}" text-anchor="end">${a}%</text>`).join(""),x=[],A=t.map(a=>{let d=i?a.to<=i?"Before cleaning":"After cleaning":"Panel output",k=(a.approx?"\u2248":"")+a.percent+"%",w=e(a.from)+"\u2013"+e(a.to);x.push(`${d}: ${e(k)} of expected output, ${w}.`);let b=p(a.from)>(c+h)/2,C=p(b?a.to:a.from);return`<g class="ev-window"><line class="ev-measured" x1="${p(a.from)}" x2="${p(a.to)}" y1="${f(a.percent)}" y2="${f(a.percent)}"/>

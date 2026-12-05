@@ -40,6 +40,7 @@ async function render(){
   const version = ++viewRevision;
   $('viewStatus').hidden = true;
   document.body.dataset.tab=S.tab;
+  $('rm-location').textContent = S.tab === 'story' ? STORIES[S.story].title : {overview:'Farm overview',dashboard:'Dashboard',agents:'Agents'}[S.tab];
   $("offline").hidden=S.live;
   if(!S.live)return;
   if(S.tab !== 'story') stories?.leaveStory();

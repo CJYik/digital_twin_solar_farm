@@ -165,15 +165,14 @@ test('unified date controls snapshots and all case pages; battery and power repl
   } finally { await page.close(); }
 });
 
-test('the selected historical day replays optional map snapshots without changing the farm clock', async () => {
+test('the selected historical day replays dashboard map snapshots without changing the farm clock', async () => {
   const page = await open(true);
   try {
     const day = Date.parse('2026-11-21T00:00:00+08:00');
     await page.locator('#dashboardDate').selectOption(String(day));
     await page.waitForFunction(() => !document.querySelector('#dashboardDate').hasAttribute('aria-busy'));
-    assert.equal(await page.locator('#mapFrame').count(),0);
-    assert.equal(await page.locator('#mapCard').isVisible(),false);
-    await page.locator('#exploreFarm').click();
+    assert.equal(await page.locator('#mapCard').isVisible(),true);
+    assert.equal(await page.locator('#mapFrame').count(),1);
     const map = page.frameLocator('#mapFrame');
     await map.locator('title').waitFor({state:'attached'});
     await map.locator('html').evaluate(() => {
@@ -188,7 +187,7 @@ test('the selected historical day replays optional map snapshots without changin
     assert.equal(snapshot.historical,true);
     assert.ok(snapshot.farmTime >= day + 11.5 * 3600000 && snapshot.farmTime <= day + 12.5 * 3600000);
     const reading = snapshot.snapshot.inverters['INV-09'].ac_power_kw;
-    assert.ok(reading > 99 && reading <= 100, 'the optional map receives the selected day near-noon reading');
+    assert.ok(reading > 99 && reading <= 100, 'the dashboard map receives the selected day near-noon reading');
     assert.match(await page.locator('#mapTitle').innerText(), /3D plant · historical/);
     assert.equal(await page.locator('#mapReplayTime').isVisible(),true);
     assert.equal(await page.locator('#cReplay').textContent(),'Replay');
@@ -201,14 +200,15 @@ test('the selected historical day replays optional map snapshots without changin
 test('unavailable history keeps today live readings and available case records', async () => {
   const page = await browser.newPage({viewport:{width:1440,height:1000}});
   try {
+    await page.route('**/index.html?view=dash', route => route.fulfill({contentType:'text/html', body:'<title>Map fixture</title>'}));
     await page.route('**/api/v1/plants/plant-a/realtime', route => route.fulfill({json:{ok:true,data:{ac_power_kw:847}}}));
     await page.route('**/api/v1/history/chart?**', route => route.fulfill({status:503,json:{ok:false}}));
-    await page.goto(`${base}/dashboard.html`);
+    await page.goto(`${base}/dashboard.html`, {waitUntil:'domcontentloaded'});
     await page.waitForFunction(() => document.querySelector('#dateStatus').textContent.startsWith('Data unavailable'));
     assert.equal(await page.locator('#gnum').innerText(),'847');
     assert.equal(await page.locator('#cases>li').count(),52);
     assert.equal(await page.locator('#cReplay').isDisabled(),true);
-    assert.equal(await page.locator('#mapFrame').count(),0);
+    assert.equal(await page.locator('#mapFrame').count(),1);
   } finally { await page.close(); }
 });
 
