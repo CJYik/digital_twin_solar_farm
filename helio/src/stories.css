@@ -98,8 +98,6 @@ body.live[data-tab=story] #story{display:block}
 .st-msg ul{margin-left:44px}
 .st-msg li{position:relative;padding:2px 0 2px 15px;font-size:13px;color:rgba(238,241,244,.85)}
 .st-msg li::before{left:2px;width:5px;height:5px}
-.st-msg details{margin:6px 0 0 44px;font-size:12.5px;color:rgba(238,241,244,.55)}
-.st-msg summary{cursor:pointer;width:max-content}.st-msg details p{margin:6px 0 0;color:rgba(238,241,244,.75)}
 .st-typing{display:flex;align-items:center;gap:8px;padding:10px 0 4px;font-size:13px;color:rgba(238,241,244,.7)}
 .st-typing .st-av{width:26px;height:26px}
 .st-typing i{width:5px;height:5px;border-radius:50%;background:var(--ac);animation:st-dot 1.2s infinite}
@@ -119,21 +117,6 @@ body.live[data-tab=story] #story{display:block}
   background-size:63px 89px,97px 67px;animation:st-rainfall .65s linear infinite}
 @keyframes st-rainfall{to{background-position:0 89px,0 67px}}
 @media(prefers-reduced-motion:reduce){#story.st-raining::before{animation:none}}
-
-.st-evidence{margin:10px 0 0 44px;padding:12px;border:1px solid rgba(255,255,255,.14);border-radius:10px;background:#151c1a}
-.st-evidence figcaption{font-size:12px;font-weight:650;color:#ecf1ea}
-.ev-row{margin-top:9px}
-.ev-row>div:first-child,.ev-check>span{font-size:11.5px;line-height:1.4;color:#c5cec8}
-.ev-row>div:first-child{display:flex;justify-content:space-between;gap:8px}
-.ev-row b{font-variant-numeric:tabular-nums;font-weight:650;color:#f0f5f1}
-.ev-track{height:7px;margin-top:4px;border-radius:3px;background:#36423e;overflow:hidden}
-.ev-track i{display:block;height:100%;background:#8ecf83}
-.ev-track i.reference{background:#92a6a1}
-.ev-track.pending{border:1px dashed #84928b;background:none}
-.st-evidence p{margin:10px 0 0;color:#d3dcd5;font-size:12px;line-height:1.4}
-.ev-check{margin-top:9px}.ev-check>div{display:flex;gap:3px;margin-top:3px}
-.ev-check i{height:5px;flex:1;border-radius:2px;background:#38453e}.ev-check i.observed{background:#8ecf83}
-@media(max-width:1100px){.st-evidence{margin-left:0}}
 
 .st-workers{flex:none;max-height:30vh;overflow:auto;border-bottom:1px solid rgba(255,255,255,.1)}
 .st-work{padding:4px 14px;font-size:12px}.st-work summary{display:flex;align-items:center;gap:7px;cursor:pointer}

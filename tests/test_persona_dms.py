@@ -151,3 +151,37 @@ def test_dm_stop_cancels_the_reply_without_exposing_its_task(tmp_path, monkeypat
         assert len(turn["runtime_observed"]["requests"]) == 1
         assert turn["reply"] is None
         assert client.get(MESSAGES, params={"message_ids": receipt["message_id"]}).json()["turns"] == []
+
+
+def test_new_threads_keep_transcripts_and_members_separate(tmp_path):
+    with TestClient(create_app(tmp_path / "farm.sqlite3")) as client:
+        for base in ("solar-operations", "dm-alice-farm_manager"):
+            root = f"/api/conversations/{base}/threads"
+            before = send(client, "alice", {"id": base}, "first", "Original question")
+            assert before.status_code == 202
+            result = client.post(root)
+            assert result.status_code == 201
+            original, fresh = result.json()
+            assert original["id"] == base
+            assert client.get(root).json() == [original, fresh]
+            assert client.get(path(fresh)).json()["turns"] == []
+            assert send(client, "alice", fresh, "first", "Second question").status_code == 202
+            for thread, text in ((original, "Original question"), (fresh, "Second question")):
+                turns = client.get(path(thread)).json()["turns"]
+                assert [turn["request"]["text"] for turn in turns] == [text]
+            if base.startswith("dm-"):
+                assert client.get(path(fresh), params={"demo_persona_id": "bob"}).status_code == 404
+                assert client.post(root, params={"demo_persona_id": "bob"}).status_code == 404
+
+            suffix = fresh["id"].split("--")[1]
+            endpoint = root + "/" + suffix
+            if base.startswith("dm-"):
+                assert client.delete(endpoint, params={"demo_persona_id": "bob"}).status_code == 404
+            assert client.delete(endpoint).json() == [original]
+            assert client.get(root).json() == [original]
+            assert client.get(path(fresh)).status_code == 404
+            assert send(client, "alice", fresh, "later", "Follow-up").status_code == 404
+            assert client.get(path(original)).status_code == 200
+            if base == "solar-operations":
+                assert client.get(path(fresh), params={"demo_persona_id": "bob"}).status_code == 200
+            assert client.post(root).json()[-1]["label"] == "Conversation 3"

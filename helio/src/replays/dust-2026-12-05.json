@@ -110,18 +110,12 @@
       "Dirt leads; field checks must distinguish it from shade or electrical faults."
      ],
      "chart": {
-      "title": "Six strings · power vs baseline",
-      "scale": 100,
-      "unit": "%",
-      "rows": [
+      "title": "Power from six panel strings",
+      "windows": [
        {
-        "label": "Expected output",
-        "value": 100,
-        "muted": true
-       },
-       {
-        "label": "10:00–10:25",
-        "value": 80,
+        "from": "10:00",
+        "to": "10:25",
+        "percent": 80,
         "approx": true
        }
       ],
@@ -775,18 +769,12 @@
       "Six comparable post-cleaning readings must confirm recovery or guide further checks."
      ],
      "chart": {
-      "title": "Six strings · power vs baseline",
-      "scale": 100,
-      "unit": "%",
-      "rows": [
+      "title": "Power from six panel strings",
+      "windows": [
        {
-        "label": "Expected output",
-        "value": 100,
-        "muted": true
-       },
-       {
-        "label": "10:00–10:35",
-        "value": 80,
+        "from": "10:00",
+        "to": "10:35",
+        "percent": 80,
         "approx": true
        }
       ],
@@ -899,25 +887,16 @@
       "The incident remains open pending independent verification."
      ],
      "chart": {
-      "title": "Six strings · power vs baseline",
-      "scale": 100,
-      "unit": "%",
-      "rows": [
+      "title": "Power from six panel strings",
+      "windows": [
        {
-        "label": "Expected output",
-        "value": 100,
-        "muted": true
-       },
-       {
-        "label": "10:00–10:35",
-        "value": 80,
+        "from": "10:00",
+        "to": "10:35",
+        "percent": 80,
         "approx": true
-       },
-       {
-        "label": "After cleaning",
-        "value": null
        }
       ],
+      "cleanedAt": "10:44",
       "note": "The robot finished at 10:44. The latest reported readings predate cleaning."
      }
     }
@@ -1039,25 +1018,16 @@
       "11:15 MYT: check anomaly and six consecutive comparable five-minute intervals, all ≥90%."
      ],
      "chart": {
-      "title": "Six strings · power vs baseline",
-      "scale": 100,
-      "unit": "%",
-      "rows": [
+      "title": "Power from six panel strings",
+      "windows": [
        {
-        "label": "Expected output",
-        "value": 100,
-        "muted": true
-       },
-       {
-        "label": "10:00–10:40",
-        "value": 80,
+        "from": "10:00",
+        "to": "10:40",
+        "percent": 80,
         "approx": true
-       },
-       {
-        "label": "After cleaning",
-        "value": null
        }
       ],
+      "cleanedAt": "10:44",
       "note": "Each string must reach at least 90% of baseline for six comparable five-minute readings.",
       "check": {
        "done": 0,
@@ -1261,25 +1231,21 @@
       "If it recurs, photograph affected and unaffected panels simultaneously for shade."
      ],
      "chart": {
-      "title": "Six strings · power vs baseline",
-      "scale": 100,
-      "unit": "%",
-      "rows": [
+      "title": "Power from six panel strings",
+      "windows": [
        {
-        "label": "Expected output",
-        "value": 100,
-        "muted": true
-       },
-       {
-        "label": "10:00–10:40",
-        "value": 80,
+        "from": "10:00",
+        "to": "10:40",
+        "percent": 80,
         "approx": true
        },
        {
-        "label": "10:50–11:15",
-        "value": 100
+        "from": "10:50",
+        "to": "11:15",
+        "percent": 100
        }
       ],
+      "cleanedAt": "10:44",
       "note": "Six consecutive readings confirmed recovery. The two untreated reference strings also held at baseline.",
       "check": {
        "done": 6,

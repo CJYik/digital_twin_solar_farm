@@ -2,6 +2,7 @@
 // Dashboard its live dashboard (dashboard.html); both show the platform's events and the solar-agents agents at work.
 // Helio has no agents or story of its own: without the platform behind the gateway it says the agents are offline.
 import CSS from './helio.css';
+import evidenceCSS from './story-evidence.css';
 import {mountRadialMenu,menuItems} from './radial-menu.js';
 import {mountAgents,askAgent,setAgentContext,enableStoryChat} from './agents.js';
 import {api,items} from '../../command-centre/src/shared/api.js';
@@ -17,7 +18,7 @@ const boot=window.__boot||{step(){},done(){}};
 const S={tab:"overview",story:STORY_ORDER[0],live:false};
 const ORIGIN=location.origin==="null"?"*":location.origin;
 
-const css=document.createElement("style");css.textContent=CSS;document.head.append(css);
+const css=document.createElement("style");css.textContent=CSS+'\n'+evidenceCSS;document.head.append(css);
 document.body.insertAdjacentHTML("beforeend",`<section id="offline" hidden role="alert"><h1>The agents are offline</h1>
 <p>Helio shows the farm and the solar-agents agents live, through the team gateway. Nothing is answering at <code>/health</code>.</p>
 <p>Start the platform backend, solar-agents and <code>npm run gateway</code> (see RUN_WITH_BACKEND.md in vsf-command-centre), then open Helio from the gateway, for example <code>http://127.0.0.1:8080/helio.html</code>.</p>
@@ -47,7 +48,12 @@ function render(){
   const farm=frame("tfarm","index.html","Live 3D solar farm","#dashCard,#dashView,body.story #ctrl{display:none!important}");
   syncFarmStory(farm);
   if(S.tab==="story")showStory(S.story);else leaveStory();
-  if(S.tab==="agents")mountAgents();
+  if(S.tab==="agents"){
+    mountAgents();
+    const button=$("storyButton");
+    button.textContent=storyRun ? RUN_TITLES[storyRun.story]+" ▾" : "Choose a story";
+    button.onclick=openStoryPicker;
+  }
   if(S.tab==="dashboard"){
     const known=!!$("tdash"),f=frame("tdash","dashboard.html","Command Centre dashboard","");
     // the dashboard stops refreshing when its "3D farm" button closes it; tell it when it is shown again

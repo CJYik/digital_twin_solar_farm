@@ -40,7 +40,7 @@ export function timeline(turns, feed) {
     else push(null, {who: by, kind: 'wait', turn: t, coordinating: (r.mentions || []).length > 1});
   }
   for (const i of [...(feed || [])].reverse()) {
-    push(i.time, {who: i.agent, kind: i.kind, text: i.text, to: i.to, ref: i.ref, incident: i.incident_id}, true);
+    push(i.time, {who: i.agent, kind: i.kind, text: i.text, to: i.to, ref: i.ref, incident: i.incident_id, ...(i.chart && {chart:i.chart})}, true);
   }
   out.sort((a, b) => (at(a) - at(b)) || (Number(b.platform) - Number(a.platform)) || (a.n - b.n));
   // Consecutive notes by one agent become one block, and a line it repeats is shown once.

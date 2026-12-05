@@ -150,15 +150,22 @@ test('the Agents tab lists the three agents and shows a run that stopped', async
   await page.close();
 });
 
-test('a direct reply shows a headline and plain names with the original available', async () => {
+test('a direct reply shows a headline and plain names once', async () => {
   runsRoute = true; chats.pe = [];
   const page = await openAgents();
   await page.click('#agList button[data-agent=pe]');
   await page.fill('#agInput', 'Anything abnormal right now?');
   await page.press('#agInput', 'Enter');
   await page.locator('#agLog').getByText('Recheck at 15:06', {exact:true}).waitFor({timeout: 10000});
-  await page.locator('#agLog .ag-activity summary').last().click();
-  await page.locator('#agLog .ag-activity[open]').getByText('Reply delivered').waitFor();
+  const work = page.locator('#agLog .ag-worklog').last();
+  const header = work.locator('summary'), steps = work.locator('ol');
+  assert.equal(await steps.isVisible(), false);
+  await header.click();
+  await steps.getByText('Reply delivered').waitFor();
+  const top = await header.boundingBox(), below = await steps.boundingBox();
+  assert.ok(below.y >= top.y + top.height - 1, 'steps expand below the header');
+  await header.press('Space');
+  assert.equal(await steps.isVisible(), false);
   assert.equal(posted.role, 'pe');
   assert.equal(posted.text, 'Anything abnormal right now?');
   assert.equal(posted.context_epoch, 3);
@@ -166,8 +173,7 @@ test('a direct reply shows a headline and plain names with the original availabl
   const card = page.locator('#agLog .ag-card');
   assert.equal(await card.locator('h3').innerText(), 'Plant healthy.');
   assert.match(await card.locator('ul').innerText(), /Case 1 stays open[\s\S]*Vendor ticket 1/);
-  await card.getByText('Their own words').click();
-  assert.match(await card.locator('details p').innerText(), /INC-0001[\s\S]*VT-0001/);
+  assert.equal(await card.getByText('Their own words', {exact:true}).count(), 0);
   assert.deepEqual(page.errors, []);
   await page.close();
 });
@@ -212,9 +218,9 @@ test('the list, chat and profile sit side by side, left to right, in the window'
   // Live 2026-12-04: Helio's own nav rules pinned the agent list to the bottom right and pushed the chat off screen.
   runsRoute = true;
   const page = await openAgents();
-  await page.waitForFunction(() => document.getElementById('agList').getBoundingClientRect().x === 0);
+  await page.waitForFunction(() => document.querySelector('.ag-rail').getBoundingClientRect().x === 0);
   const box = async (sel) => page.locator(sel).boundingBox();
-  const [list, chat, side] = [await box('#agList'), await box('.ag-chat'), await box('#agSide')];
+  const [list, chat, side] = [await box('.ag-rail'), await box('.ag-chat'), await box('#agSide')];
   assert.equal(list.x, 0); assert.equal(list.y, 0); assert.equal(list.height, 900);
   assert.equal(chat.x, list.x + list.width); assert.ok(chat.width >= 560, `chat is ${chat.width}px wide`);
   assert.equal(side.x, chat.x + chat.width); assert.equal(Math.round(side.x + side.width), 1440);
@@ -225,7 +231,7 @@ test('the quick menu overlays Agents without shifting the list', async () => {
   const page = await openAgents();
   await page.getByRole('button', {name:'Open quick menu'}).click();
   await page.getByRole('button', {name:'Agents, current'}).waitFor();
-  assert.equal((await page.locator('#agList').boundingBox()).x, 0);
+  assert.equal((await page.locator('.ag-rail').boundingBox()).x, 0);
   await page.keyboard.press('Escape');
   await page.locator('.rm-dialog').waitFor({state:'hidden'});
   await page.close();
@@ -291,7 +297,8 @@ test('the group shows the chat and what the agents told each other, in farm-time
   // the same note twice in a row is shown once
   assert.equal(await log.getByText('Six strings near 80%.').count(), 1);
   assert.match(await log.locator('[data-kind=consult]').innerText(), /Farm Manager asked[\s\S]*Has Inverter 9 recovered\?[\s\S]*Recovered to 98% of expected output\./);
-  assert.match(await log.locator('[data-kind=reply]').innerText(), /Farm Manager[\s\S]*Case 2 can close\./);
+  assert.match(await log.locator('.ag-worklog').last().locator('summary').innerText(), /Farm Manager/);
+  assert.match(await log.locator('[data-kind=reply]').innerText(), /Case 2 can close\./);
   assert.deepEqual(page.errors, []);
   await page.close();
 });
@@ -591,6 +598,9 @@ test('the quick menu story picker resets the run and waits for a prompt before d
   });
   await page.goto(base+'/helio.html');
   await page.getByText('Waiting for your request',{exact:true}).waitFor();
+  if (!await page.locator('#storyButton').isVisible()) await page.click('#agPanels');
+  await page.click('#storyButton');
+  await page.getByRole('dialog').getByRole('button',{name:'Cancel'}).click();
   await page.getByRole('button',{name:'Open quick menu'}).click();
   await page.getByRole('button',{name:'Start a story',exact:true}).locator('text').click();
   await page.getByRole('button',{name:'Story 3 · Rain on Inverter 9'}).click();
@@ -666,4 +676,133 @@ test('opening a saved story with an autonomous agent reply gets past Waking the 
     await page.locator('#agLog [data-kind=reply]').getByText('The six strings have recovered.',{exact:true}).waitFor();
     assert.deepEqual(errors,[]);
   } finally { await page.close(); }
+});
+
+test('the story chat renders each measured finding once with the farm replay chart', async () => {
+  const page = await browser.newPage(), id = 'INC-0001', time = '2026-12-05T10:25:00+08:00';
+  const run = {id:'evidence', story:'dust', phase:'running', incident:id, approvals:[],
+    replies:[{agent:'pe',time,kind:'reply',text:'Field Ops will inspect the six strings.'}],
+    feed:[{seq:1,time,kind:'incident_opened',incident_id:id,text:'Six strings below baseline'},
+      {seq:2,time,kind:'task_completed',agent:'ops',ref:'T-0001',incident_id:id,text:'Drone inspection T-0001 finished.'}]};
+  await page.route('**/demo/state', r => r.fulfill({json:{interactive:true,status:'running',story:'dust',run:run.id}}));
+  await page.route('**/agent/story', r => r.fulfill({json:run}));
+  await page.route('**/api/v1/incidents/INC-0001', r => r.fulfill({json:{trigger:{kind:'anomaly',id:'ANO-0001'}}}));
+  await page.route('**/api/v1/analytics/anomalies?*', r => r.fulfill({json:{items:[{anomaly_id:'ANO-0001',
+    incident_id:id,metric:'baseline_ratio',value:0.76,started_at:'2026-12-05T10:05:00+08:00',detected_at:time}]}}));
+  await page.route('**/api/v1/tasks/T-0001', r => r.fulfill({json:{task_id:'T-0001',incident_id:id,result:{finding:'soiling',coverage:0.61}}}));
+  try {
+    await page.goto(base+'/helio.html');
+    const chat=page.locator('#agLog');
+    await chat.locator('[data-kind=reply] .st-evidence').getByText('Panel output · 76%').waitFor();
+    await chat.locator('[data-kind=task_completed] .st-evidence').getByText('61%',{exact:true}).waitFor();
+    assert.equal(await chat.locator('svg.ev-timeline').count(),1);
+    assert.equal(await chat.locator('figure.st-evidence').count(),2);
+  } finally { await page.close(); }
+});
+
+test('daily reports keep table cells, totals and emphasis, and chart only comparable daily readings', async () => {
+  const report = [
+    'Seven full days of generation.',
+    '',
+    '| Date (MYT) | Generated (kWh) | Exported (kWh) | Sunlight (kWh/m²) |',
+    '|---|---:|---:|---:|',
+    '| Nov 30 | 10,790.3 | 10,519.8 | 5.0 |',
+    '| Dec 1 | 6,440.7 | — | 2.9 |',
+    '| Dec 2 | 11,082.9 | 10,809.2 | 5.1 |',
+    '| **Total** | **28,313.9** | | |',
+    '',
+    '- **Dec 1 was the lowest-output day.** Sunlight was lower.',
+    '- Literal content: <img src=x onerror=alert(1)>.',
+  ].join('\n');
+  chats.mgr = [turn('msg_daily', 'Daily report please', report)];
+  const page = await openAgents('mgr');
+  try {
+    const card = page.locator('#agLog .ag-report');
+    await card.getByRole('columnheader', {name:'Generated (kWh)'}).waitFor();
+    assert.equal(await card.getByRole('row').count(), 5);
+    assert.equal(await card.getByRole('cell', {name:'Total'}).locator('strong').count(), 1);
+    assert.equal(await card.locator('li strong').innerText(), 'Dec 1 was the lowest-output day.');
+    assert.equal(await card.locator('img').count(), 0);
+    const chart = card.getByRole('img', {name:'Daily Generated and Exported (kWh)'});
+    assert.equal(await chart.locator('circle').count(), 5);
+    assert.equal((await chart.locator('path').nth(1).getAttribute('d')).match(/M/g).length, 2);
+    await page.setViewportSize({width:390,height:844});
+    const fits = await card.locator('.ag-table-scroll').evaluate(el =>
+      el.scrollWidth >= el.clientWidth && el.getBoundingClientRect().right <= innerWidth + 1);
+    assert.ok(fits, 'the table scrolls inside the mobile conversation');
+  } finally { await page.close(); }
+});
+
+test('new conversations open empty and keep the original transcript accessible', async () => {
+  const page = await browser.newPage({viewport:{width:1440,height:900}});
+  const suffix = 'a'.repeat(32);
+  const threads = [{id:'solar-operations',label:'Original conversation'}];
+  await page.route('**/agent/chat/group/threads?thread=*', route => {
+    assert.equal(route.request().method(),'DELETE');
+    assert.equal(new URL(route.request().url()).searchParams.get('thread'),suffix);
+    threads.pop();
+    return route.fulfill({json:threads});
+  });
+  await page.route('**/agent/chat/group/threads', route => {
+    if (route.request().method() === 'POST') threads.push({id:'solar-operations--'+suffix,label:'Conversation 2'});
+    return route.fulfill({json:threads});
+  });
+  await page.route('**/agent/chat/group/messages?*', route => route.fulfill({json:{
+    context_epoch:1, turns:new URL(route.request().url()).searchParams.get('thread') === suffix
+      ? [] : [turn('original','Previous discussion','Finished reading.')],
+  }}));
+  await page.goto(base + '/helio.html');
+  await page.getByRole('button',{name:'Open quick menu'}).click();
+  await page.getByRole('button',{name:'Agents',exact:true}).locator('text').click();
+  const message = page.locator('#agLog').getByText('Previous discussion',{exact:true});
+  await message.waitFor();
+  const launcher = page.getByRole('button',{name:'Open conversations and agents'});
+  assert.ok(await page.locator('.ag-rail').isVisible());
+  assert.ok(await page.locator('#agSide').isVisible());
+  await page.getByRole('button',{name:'Hide panels'}).click();
+  assert.equal(await page.locator('.ag-rail').isVisible(), false);
+  assert.equal(await page.locator('#agSide').isVisible(), false);
+  await launcher.click();
+  await page.getByRole('button',{name:'New thread in Solar Operations'}).click();
+  const original = page.locator('#agTabs [data-thread=""]');
+  const second = page.locator('#agTabs [data-thread="' + suffix + '"]');
+  await second.waitFor();
+  assert.equal(await second.getAttribute('aria-pressed'), 'true');
+  assert.equal(await message.count(), 0);
+  await page.fill('#agInput','Unsent follow-up');
+  await original.click();
+  await message.waitFor();
+  assert.equal(await page.inputValue('#agInput'), '');
+  await second.click();
+  assert.equal(await page.inputValue('#agInput'), 'Unsent follow-up');
+  await page.getByRole('button',{name:'Close Conversation 2 tab'}).click();
+  await message.waitFor();
+  await page.setViewportSize({width:390,height:844});
+  await launcher.click();
+  await page.fill('#agSearch','Conversation 2');
+  const menu = await page.locator('#agPicker').boundingBox();
+  assert.ok(menu.x >= 0 && menu.x + menu.width <= 390);
+  await page.locator('#agMatches').getByRole('button',{name:'Conversation 2',exact:true}).click();
+  await second.waitFor();
+  assert.equal(await message.count(), 0);
+  await launcher.click();
+  await page.keyboard.press('Escape');
+  assert.ok(await launcher.evaluate(el => el === document.activeElement));
+  await launcher.click();
+  await page.locator('#agMatches').getByRole('button',{name:'Farm Manager'}).click();
+  await page.locator('#agTabs [data-owner="mgr"][aria-pressed=true]').waitFor();
+  await second.click();
+  assert.equal(await page.inputValue('#agInput'), 'Unsent follow-up');
+  await launcher.click();
+  const trash = page.getByRole('button',{name:'Delete Conversation 2'});
+  page.once('dialog', dialog => dialog.dismiss());
+  await trash.click();
+  assert.equal(threads.length,2);
+  page.once('dialog', dialog => dialog.accept());
+  await trash.click();
+  await message.waitFor();
+  assert.equal(await second.count(), 0);
+  await launcher.click();
+  assert.equal(await trash.count(), 0);
+  await page.close();
 });
