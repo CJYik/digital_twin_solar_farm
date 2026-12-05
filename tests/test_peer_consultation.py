@@ -410,3 +410,21 @@ def test_a_consulted_specialist_runs_on_its_own_model_not_the_askers(tmp_path, m
         assert settled(client, receipt["task_id"])["reply"]
         assert [(body["model"], body["reasoning"]["effort"]) for body in requests] == [
             ("gpt-6.2-astra", "max"), ("gpt-6.2-sol", "high"), ("gpt-6.2-sol", "high"), ("gpt-6.2-astra", "max")]
+
+
+def test_chat_reserves_final_turn_for_reporting_farm_reads(tmp_path, monkeypatch, vsf_backend):
+    platform_chat(monkeypatch, vsf_backend)
+    requests = []
+
+    async def proxy(request):
+        body = json.loads(request.content)
+        requests.append(body)
+        if body.get("tool_choice") == "none":
+            return answer(len(requests), "I checked the current plant status.")
+        return tool_response(len(requests), "get_plant_status", PLANT_STATUS)
+
+    with TestClient(create_app(tmp_path / "farm.sqlite3", operations_transport=httpx.MockTransport(proxy),
+                               platform_limits=PlatformLimits(root_turns=2))) as client:
+        turn = settled(client, send(client, "report-farm-status").json()["task_id"])
+        assert turn["task"]["state"] == "done"
+        assert len(requests) == 2
