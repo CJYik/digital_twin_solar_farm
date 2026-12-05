@@ -7,7 +7,7 @@ The farm is the [Solar-Farm platform](https://github.com/khkam/Solar-Farm), a se
 | Folder | What it is | Runs on |
 | --- | --- | --- |
 | `backend/` | The agents: a Python/FastAPI app using the OpenAI Agents SDK (chat, DMs, the agent feed, settings, connectors) | :8000 |
-| `helio/` | Helio, the operator UI, including the Agents tab. Plain JavaScript with separate on-demand bundles for chat, the farm site plan and recorded stories | served by the gateway |
+| `helio/` | Helio, the operator UI, including the Agents tab. Plain JavaScript with separate on-demand bundles for chat and recorded stories | served by the gateway |
 | `command-centre/` | The same-origin gateway (keeps every token on the server) and the Command Centre dashboards | :8080 |
 
 ## Project documents

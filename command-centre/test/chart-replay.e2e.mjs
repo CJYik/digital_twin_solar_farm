@@ -158,31 +158,41 @@ test('unified date controls snapshots and all case pages; battery and power repl
       });
       assert.ok(bounds.cardBottom >= bounds.chartBottom && bounds.cardBottom >= bounds.legendBottom);
       assert.ok(bounds.chartHeight >= 190);
-      assert.ok((await page.locator('#dashboardDate').boundingBox()).y < (await page.locator('#mapHeading').boundingBox()).y);
+      assert.ok((await page.locator('#dashboardDate').boundingBox()).y < (await page.locator('#batteryHeading').boundingBox()).y);
     }
     assert.equal(requests.filter(r => r.method !== 'GET').length, 0);
     assert.deepEqual(page.errors, []);
   } finally { await page.close(); }
 });
 
-test('the selected historical day replays site-plan readings without mounting a 3D scene', async () => {
+test('the selected historical day replays optional map snapshots without changing the farm clock', async () => {
   const page = await open(true);
   try {
     const day = Date.parse('2026-11-21T00:00:00+08:00');
     await page.locator('#dashboardDate').selectOption(String(day));
     await page.waitForFunction(() => !document.querySelector('#dashboardDate').hasAttribute('aria-busy'));
     assert.equal(await page.locator('#mapFrame').count(),0);
-    assert.equal(await page.locator('#dashPlan [data-equipment="INV-09"]').getAttribute('data-incident'),'false');
-    assert.match(await page.locator('#dashPlan .sp-cases').innerText(), /HI-1001/);
+    assert.equal(await page.locator('#mapCard').isVisible(),false);
+    await page.locator('#exploreFarm').click();
+    const map = page.frameLocator('#mapFrame');
+    await map.locator('title').waitFor({state:'attached'});
+    await map.locator('html').evaluate(() => {
+      window.snapshots = [];
+      addEventListener('message', e => { if (e.data?.snapshot) window.snapshots.push(e.data); });
+      parent.postMessage({type:'vsf:map-ready'}, location.origin);
+    });
+    await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
     await page.locator('#mapReplay').click();
     await page.clock.runFor(2500);
-    const title = await page.locator('#dashPlan [data-equipment="INV-09"]').getAttribute('title');
-    assert.match(title, /^INV-09 · [\d.]+ kW$/);
-    const reading = Number(title.split(' · ')[1].split(' ')[0]);
-    assert.ok(reading > 99 && reading <= 100, 'the site plan shows the selected day near-noon reading');
-    assert.match(await page.locator('#mapTitle').innerText(), /Farm site plan/);
+    const snapshot = await map.locator('html').evaluate(() => window.snapshots.at(-1));
+    assert.equal(snapshot.historical,true);
+    assert.ok(snapshot.farmTime >= day + 11.5 * 3600000 && snapshot.farmTime <= day + 12.5 * 3600000);
+    const reading = snapshot.snapshot.inverters['INV-09'].ac_power_kw;
+    assert.ok(reading > 99 && reading <= 100, 'the optional map receives the selected day near-noon reading');
+    assert.match(await page.locator('#mapTitle').innerText(), /3D plant · historical/);
     assert.equal(await page.locator('#mapReplayTime').isVisible(),true);
-    assert.equal(await page.locator('#mapFrame').count(),0);
+    assert.equal(await page.locator('#cReplay').textContent(),'Replay');
+    assert.equal(await page.locator('#mapFrame').count(),1);
     assert.equal(requests.filter(r => r.method !== 'GET').length,0);
     assert.deepEqual(page.errors,[]);
   } finally { await page.close(); }

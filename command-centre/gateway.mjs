@@ -167,6 +167,7 @@ function serveFile(dist, req, res) {
   const file = path.normalize(path.join(dist, p));
   if (!file.startsWith(dist + path.sep)) { res.writeHead(403); return res.end(); }
   fs.stat(file, (err, st) => {
+    if (res.destroyed) return;
     if (err || !st.isFile()) { res.writeHead(404, { 'content-type': 'text/plain' }); return res.end('Not found'); }
     const ext = path.extname(file).toLowerCase();
     const headers = {

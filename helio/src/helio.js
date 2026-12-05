@@ -35,35 +35,19 @@ function frame(id,src,title,style){
   f.addEventListener("load",()=>{try{const st=f.contentDocument.createElement("style");st.textContent=style;f.contentDocument.head.append(st);bindMenuKeys(f.contentDocument);if(id==="tfarm")syncFarmStory(f)}catch{}});
   document.body.append(f);return f;
 }
-let agents, stories, plan, storyEnabled = false, in3D = false, viewRevision = 0;
-function explore(){
-  in3D = true;
-  S.tab = 'overview';
-  render();
-}
+let agents, stories, storyEnabled = false, viewRevision = 0;
 async function render(){
   const version = ++viewRevision;
-  const planVisible = S.tab === 'overview' && !in3D;
-  document.body.dataset.dimension = in3D ? '3d' : '2d';
-  $('toPlan').hidden = !(S.live && S.tab === 'overview' && in3D);
-  $('planView').hidden = !S.live || !planVisible;
-  if (!planVisible) plan?.stop();
   $('viewStatus').hidden = true;
   document.body.dataset.tab=S.tab;
   $("offline").hidden=S.live;
   if(!S.live)return;
   if(S.tab !== 'story') stories?.leaveStory();
-  if((S.tab==="overview" && in3D) || S.tab==="story"){
+  if(S.tab==="overview" || S.tab==="story"){
     const farm=frame("tfarm","index.html","Live 3D solar farm","#dashCard,#dashView,body.story #ctrl{display:none!important}");
     syncFarmStory(farm);
   }
   try {
-    if(planVisible){
-      const {mountOverview} = await import('./overview.js');
-      if(version !== viewRevision) return;
-      plan ??= mountOverview($('planView'), setSelection, explore);
-      plan.show(selection);
-    }
     if(S.tab==="story"){
       stories ??= await import('./stories.js');
       if(version !== viewRevision) return;
@@ -106,7 +90,6 @@ function setSelection(info) {
   revision++;
   selection = info;
   publish({select:info, silent:true});
-  plan?.select(info);
   agents?.setAgentContext(info, clock.nowMs());
 }
 function tick() {
@@ -150,7 +133,6 @@ addEventListener("message",async e=>{
     setSelection(info); void resolveSelection(info); return;
   }
   if(e.data.type==="vsf:dashboard-close"){go("overview")}
-  if(e.source === dash && e.data.type==="vsf:explore"){explore()}
   // the dashboard's "Ask about this": open the Agents tab on that agent with the question in the box
   if(e.data.type==="vsf:ask-agent"&&S.live){await go("agents");if(S.tab !== "agents")return;agents?.askAgent(agentKey(selection?.assignee) || e.data.agent || 'pe',
     e.data.text || 'What is happening with ' + selectionLabel(selection) + '?')}
@@ -168,7 +150,6 @@ document.addEventListener("click",e=>{
   if (b.dataset.resetStory || b.dataset.chatStory) selectLiveStory(b.dataset.resetStory || b.dataset.chatStory);
   if (S.live && b.id==="playAllStories") stories?.playAllStories(selectStory);
 });
-$('toPlan').onclick = () => {in3D=false;render();};
 $('retryView').onclick = () => location.reload();
 
 function go(tab) {

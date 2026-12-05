@@ -7,7 +7,6 @@ import { connectEvents, sseState } from '../shared/sse.js';
 import { clay } from '../shared/avatar.js';
 import { store as liveStore, startStore, refreshAll, refreshers, invState, stringRatio, STATE_LABEL, fmt, money, AGENT_META, agentKey, N_INV, N_STR, AUX } from '../shared/store.js';
 import { MAP_SRC, caseSelection, equipmentInfo, selectionForPick, selectionLabel } from '../shared/mapLink.js';
-import { mountSitePlan } from '../shared/sitePlan.js';
 import { profileHTML } from './agentCard.js';
 import { hotspotList, hotspotCount } from './droneResult.js';
 import { createChartReplay, observationAt } from './chartReplay.js';
@@ -357,7 +356,8 @@ for (const [type, fmtFn] of Object.entries({
 let map3d = null, mapMode = 'panel';
 function ensureMap() {
   if (map3d) return;
-  $('dashPlan').hidden = true;
+  $('mapCard').hidden = false;
+  $('mapCard').classList.add('with-map');
   $('exploreFarm').hidden = true;
   $('mapTitle').textContent = 'Live 3D plant';
   document.querySelector('.maptools').hidden = false;
@@ -380,18 +380,15 @@ addEventListener('message', (e) => {
   if (e.data.type === 'vsf:map-ready') { map3d.post({ mode: mapMode, select: selected, silent: true }); paintMap(); }
   if (e.data.type === 'vsf:map-select') selectOnMap(selectionForPick(e.data.info, store.incidents, selected?.incidentId));
 });
-const sitePlan = mountSitePlan($('dashPlan'), selectOnMap);
-$('exploreFarm').onclick = () => {
-  if (window.frameElement?.id === 'tdash') parent.postMessage({type:'vsf:explore'},location.origin);
-  else if (window.frameElement?.parentElement?.id === 'dashView') back();
-  else ensureMap();
-};
+if (parent === window) {
+  $('exploreFarm').hidden = false;
+  $('exploreFarm').onclick = ensureMap;
+}
 function paintMap() {
   const data = cardStore('map'), replaying = !!cardReplays.get('map')?.snapshot;
-  if (!map3d) sitePlan.update(data.inverters,data.incidents);
   const busy = (data.assets || []).find((a) => a.type === 'drone' && a.status === 'busy');
   $('legendDrone').textContent = busy ? `Drone ${busy.asset_id} in the air` : '';
-  const title = map3d ? '3D plant' : 'Farm site plan';
+  const title = map3d ? '3D plant' : 'Selected equipment';
   $('mapTitle').textContent = historical() ? `${title} · historical` : replaying ? `${title} · replay` : map3d ? 'Live 3D plant' : title;
   map3d?.post({ farmTime: historical() || replaying ? cardTime('map') : clock.nowMs(), historical: historical() || replaying, snapshot: {
     realtime: data.realtime, inverters: data.inverters, strings: data.strings, emi: data.emi, ess: data.ess, meter: data.meter,
@@ -405,7 +402,6 @@ document.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('clic
 document.querySelectorAll('[data-focus]').forEach((b) => b.addEventListener('click', () => { if (map3d) map3d.focus(b.dataset.focus); }));
 let selected = null, infoSeq = 0;
 function selectOnMap(info, notify = true) {
-  sitePlan.select(info);
   map3d?.post({ select: info, silent: true });
   onSelect(info);
   headerStatus();
@@ -414,6 +410,7 @@ function selectOnMap(info, notify = true) {
 function onSelect(info) {
   infoSeq++;
   selected = info;
+  $('mapCard').hidden = !info && !map3d;
   if (!info) { $('info').classList.remove('open'); $('info').setAttribute('aria-hidden', 'true'); return; }
   $('info').classList.add('open'); $('info').setAttribute('aria-hidden', 'false'); $('hint3d').hidden = true;
   if (info.type === 'string') { chartInv = info.b + 1; $('cInvBtn').textContent = invId(chartInv); if (cView === 'inv') drawChart(); }
