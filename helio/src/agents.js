@@ -10,7 +10,7 @@ import {KEY, mentionsFor, timeline, workItems} from './group.js';
 import {RUN_TITLES} from './story-control.js';
 import {displayNames, updateParts} from './plain-language.js';
 import {selectionLabel} from '../../command-centre/src/shared/mapLink.js';
-import {storyFeed} from './story.js';
+import {STORIES, incidentFor, storyFeed} from './story.js';
 import {storyCardBody} from './story-evidence.js';
 import {storyEvidenceReader} from './live-story-evidence.js';
 
@@ -391,6 +391,26 @@ async function loadFeed() {
 
 function msgId() { return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join(''); }
 
+let sharedStoryId;
+export function showSharedStory(id) {
+  sharedStoryId = id;
+  const panel = $('agSharedStory');
+  panel.hidden = false;
+  panel.querySelector('strong').textContent = RUN_TITLES[id];
+  panel.querySelector('[data-recorded-story]').dataset.recordedStory = id;
+  if (S.who !== 'group') void select('group');
+  showMobileChat();
+}
+
+async function askAboutSharedStory() {
+  const story = STORIES[sharedStoryId];
+  if (!story || S.sending) return;
+  const incident = incidentFor(story, S.data.group?.incidents);
+  S.replyTo = 'mgr';
+  const subject = [story.where, incident?.incident_id].filter(Boolean).join(', ');
+  await send(`Check the live farm for ${RUN_TITLES[story.id]} (${subject}). What does the available evidence show, and what is the next step?`);
+}
+
 async function startStoryInvestigation() {
   if (storyRun?.phase !== 'ready' || S.sending) return;
   const d = S.data.group ||= {};
@@ -650,6 +670,7 @@ function renderReplies() {
     <small>${S.replyTo === 'all' ? 'Each agent replies here.' : S.replyTo === 'mgr' ? 'The default when you name nobody.' : 'It may consult a teammate.'}</small>`;
 }
 function renderChat() {
+  $('agSharedStory').hidden = !sharedStoryId || S.who !== 'group';
   if (S.who === 'group') return renderGroup();
   renderThreadControls();
   renderActivity();
@@ -915,6 +936,7 @@ export function mountAgents() {
               <button type="button" id="agNewThread">New thread</button><div id="agMatches"></div></section></div>
           <button id="agPanels" title="Agents, stories and settings" aria-controls="agRail agSide" aria-expanded="false">${icon('panels')}<span></span></button>
           <span id="agHead" class="ag-sr"></span></header>
+        <div id="agSharedStory" hidden><strong></strong><button type="button" data-ask-story>Ask Farm Manager</button><button type="button" data-recorded-story>View recorded story</button></div>
         <small id="agCaseContext" class="ag-note"></small>
         <div id="agLog" class="ag-log" aria-live="polite"></div>
         <div id="agActivity" class="ag-activity" role="status" aria-live="polite" aria-atomic="true" hidden></div>
@@ -950,6 +972,7 @@ export function mountAgents() {
         return;
       }
       if (b.dataset.pickAgent) { showPicker(false); showMobileChat(); void select(b.dataset.pickAgent); return; }
+      if (b.hasAttribute('data-ask-story')) { void askAboutSharedStory(); return; }
       if (b.hasAttribute('data-start-story')) { startStoryInvestigation(); return; }
       if (b.dataset.storyApproval && storyRun) {
         b.disabled = true;

@@ -857,3 +857,21 @@ test('new conversations open empty and keep the original transcript accessible',
   assert.equal(await trash.count(), 0);
   await page.close();
 });
+
+test('selecting a story on the shared farm opens its live chat actions', async () => {
+  const page = await openAgents('group');
+  await page.route('**/demo/state', route => route.fulfill({json:{status:'running'}}));
+  if (!await page.locator('#storyButton').isVisible()) await page.click('#agPanels');
+  await page.click('#storyButton');
+  await page.locator('[data-reset-story="dust"]').click();
+  await page.getByRole('button', {name:'Ask Farm Manager', exact:true}).waitFor();
+  assert.match(await page.locator('#storyButton').textContent(), /Dust on six strings/);
+  assert.equal(await page.locator('#storyNotice').isVisible(), false);
+  await page.reload();
+  await page.getByRole('button', {name:'Ask Farm Manager', exact:true}).click();
+  await page.waitForFunction(() => !document.querySelector('#agSend').disabled);
+  assert.match(posted.text, /Dust on six strings.*INV-09/);
+  await page.getByRole('button', {name:'View recorded story'}).click();
+  await page.waitForFunction(() => document.body.dataset.tab === 'story');
+  await page.close();
+});
