@@ -32,7 +32,9 @@ npm ci --prefix helio && npm ci --prefix command-centre
 npm run vsf:setup    # clone the pinned platform SHA into .vendor/solar-farm and build its venv (no-op when current)
 ```
 
-`.vendor/solar-farm` is git-ignored. Never change the platform there; bump the pin in `scripts/vsf-platform.json` instead.
+`.vendor/solar-farm` is git-ignored. Setup applies the versioned chart-history patch in `scripts/patches/` to the pinned platform, including when setup is rerun on an existing installation. Keep platform changes reproducible through the pin and versioned patches rather than editing the vendor tree manually.
+
+Daily dashboard curves use the operator-only `/api/v1/history/chart` route: complete published five-minute observations within a one-day window (288 samples for a complete day). Agent/MCP history queries retain their bounded previews. After updating this checkout, rerun `npm run vsf:setup` and restart the platform as well as the gateway. See [chart and performance verification](docs/evidence/chart-performance.md).
 
 ### Platform data and credentials
 

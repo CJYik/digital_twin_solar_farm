@@ -1,3 +1,4 @@
+import { isFrameVisible } from '../shared/visibility.js';
 import { mountInv09 } from './inv09-story.js';
 const caseMode = window.__INV09_STANDALONE === true || new URLSearchParams(location.search).get('case') === 'inv09';
 let advanceCase = null;
@@ -5,6 +6,8 @@ let lastClock = '', lastKw = '';
 let lastNow = performance.now();
 function frame() {
   const now = performance.now(); const rdt = Math.min((now - lastNow) / 1000, 0.2); lastNow = now;
+  // Suspend animation and DOM work in hidden, including nested, frames.
+  if (!isFrameVisible(window)) { setTimeout(frame, 250); return; }
   realT += rdt;
   const dt = rdt;
   for (const t of tweens.slice()) {
@@ -32,10 +35,7 @@ function frame() {
   const tiltWant = cardAgent || cardInfo ? 0.7 : 1.7;
   tiltH.uniforms.amount.value += (tiltWant - tiltH.uniforms.amount.value) * 0.05;
   tiltV.uniforms.amount.value = tiltH.uniforms.amount.value;
-  // a hidden frame (Helio's other tab, a closed dashboard card) has no size: skip the render
-  if (!document.hidden && !window.__vsfPaused && window.innerWidth > 0) {
-    if (window.__raw) renderer.render(scene, camera); else composer.render(rdt);
-  }
+  if (window.__raw) renderer.render(scene, camera); else composer.render(rdt);
   adaptQuality(rdt);
 
   for (const a of agents) place(a.tagEl, tmp.copy(a.root.position).add(new V3(0, 3.3, 0)));

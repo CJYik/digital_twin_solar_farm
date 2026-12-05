@@ -40,6 +40,8 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createGzip } from 'node:zlib';
+import { pipeline } from 'node:stream';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
@@ -155,8 +157,28 @@ function serveFile(dist, req, res) {
   if (!file.startsWith(dist + path.sep)) { res.writeHead(403); return res.end(); }
   fs.stat(file, (err, st) => {
     if (err || !st.isFile()) { res.writeHead(404, { 'content-type': 'text/plain' }); return res.end('Not found'); }
-    res.writeHead(200, { 'content-type': TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream', 'content-length': st.size });
-    fs.createReadStream(file).pipe(res);
+    const ext = path.extname(file).toLowerCase();
+    const headers = {
+      'content-type': TYPES[ext] || 'application/octet-stream',
+      'cache-control': 'no-cache',
+      etag: `W/"${st.size.toString(16)}-${st.mtimeMs.toString(16)}"`,
+      vary: 'Accept-Encoding',
+    };
+    const matches = String(req.headers['if-none-match'] || '').split(',').map(value => value.trim());
+    if (matches.includes('*') || matches.includes(headers.etag)) { res.writeHead(304, headers); return res.end(); }
+    const gzip = st.size >= 1024 && /\.(html|js|css|json|map|svg)$/.test(ext)
+      && String(req.headers['accept-encoding'] || '').split(',').some(value => {
+        const [encoding, ...params] = value.trim().split(';');
+        const quality = params.find(param => param.trim().startsWith('q='));
+        return encoding.toLowerCase() === 'gzip' && (!quality || Number(quality.trim().slice(2)) > 0);
+      });
+    if (gzip) headers['content-encoding'] = 'gzip';
+    else headers['content-length'] = st.size;
+    res.writeHead(200, headers);
+    if (req.method === 'HEAD') return res.end();
+    const source = fs.createReadStream(file);
+    const streams = gzip ? [source, createGzip(), res] : [source, res];
+    pipeline(...streams, () => { /* pipeline closes streams on disconnect/read failure. */ });
   });
 }
 

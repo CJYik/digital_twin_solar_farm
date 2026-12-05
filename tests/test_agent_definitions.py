@@ -35,7 +35,7 @@ def test_agent_json_names_only_real_tools_sources_and_skills():
         assert len(definition.tools) == len(set(definition.tools)), role
         assert set(definition.sources) <= KNOWN_SOURCES, role
         listed = {f"{name}.md" for name in definition.skills}
-        on_disk = {str(path.relative_to(AGENTS_DIR / role / "skills")) for path in (AGENTS_DIR / role / "skills").rglob("*.md")}
+        on_disk = {path.relative_to(AGENTS_DIR / role / "skills").as_posix() for path in (AGENTS_DIR / role / "skills").rglob("*.md")}
         assert listed == on_disk, role
 
 

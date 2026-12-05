@@ -117,7 +117,7 @@ async function drawBatteryDay() {
   const day = +$('bDay').value || dayStartMs(clock.nowMs());
   const svg = $('bsvg'); svg.innerHTML = '';
   let d;
-  try { d = await api.history([AUX.ess, AUX.meter], ['soc', 'power_kw', 'active_power_kw'], isoLocal(day), isoLocal(day + 86400000), '5m'); }
+  try { d = await api.history([AUX.ess, AUX.meter], ['soc', 'power_kw', 'active_power_kw'], isoLocal(day), isoLocal(day + 86400000 - 1), '5m'); }
   catch (e) { svg.innerHTML = `<text x="10" y="20" fill="#a3adba" font-size="12">History unavailable: ${esc(e.message)}</text>`; return; }
   const soc = seriesOf(d, AUX.ess, 'soc'), pw = seriesOf(d, AUX.ess, 'power_kw'), gr = seriesOf(d, AUX.meter, 'active_power_kw');
   const W = svg.clientWidth || 300, H = svg.clientHeight || 170, pad = 22;
@@ -362,7 +362,7 @@ async function drawChart() {
   try {
     if (cView === 'plant') {
       $('ctitle').textContent = 'Power and sunlight';
-      const d = await api.history([CFG.plantId, AUX.emi], ['ac_power_kw', 'irradiance_w_m2'], isoLocal(day), isoLocal(day + 86400000), '5m');
+      const d = await api.history([CFG.plantId, AUX.emi], ['ac_power_kw', 'irradiance_w_m2'], isoLocal(day), isoLocal(day + 86400000 - 1), '5m');
       if (my !== chartSeq) return; clear(); axisT();
       const ac = seriesOf(d, CFG.plantId, 'ac_power_kw'), irr = seriesOf(d, AUX.emi, 'irradiance_w_m2');
       const Y = (v) => H - padB - (v / CAP_AC) * (H - padB - 8), Yi = (v) => H - padB - (v / 1100) * (H - padB - 8);
@@ -370,13 +370,13 @@ async function drawChart() {
       if (ac.length) el('path', { d: `M${X(ac[0].t)} ${Y(0)}` + ac.filter((p) => p.v != null).map((p) => `L${X(p.t).toFixed(1)} ${Y(p.v).toFixed(1)}`).join('') + `L${X(ac[ac.length - 1].t)} ${Y(0)}Z`, fill: 'rgba(245,166,35,.16)' }, svg);
       path(irr, Yi, '#4cc3dd', 1.4, '3 3'); path(ac, Y, '#f5a623', 2.2);
       $('clegend').innerHTML = '<span><i style="background:#f5a623"></i>Plant AC power (kW)</span><span><i style="background:#4cc3dd"></i>Irradiance (W/m², right scale 0–1,100)</span>';
-      $('csrc').innerHTML = '<b>GET /history?ids=INV-01…INV-12,EMI-01&amp;metrics=ac_power_kw,irradiance_w_m2&amp;interval=5m</b> (plant = sum of inverters)';
+      $('csrc').innerHTML = '<b>GET /history/chart?ids=INV-01…INV-12,EMI-01&amp;metrics=ac_power_kw,irradiance_w_m2&amp;interval=5m</b> (plant = sum of inverters)';
       hover(svg, ac, X, Y, (p) => `${hhmm(p.t)} · ${fmt(p.v, 0)} kW`);
     } else if (cView === 'inv') {
       const iid = invId(chartInv);
       $('ctitle').textContent = `${iid} string currents`;
       const ids = Array.from({ length: N_STR }, (_, j) => strId(chartInv, j + 1));
-      const d = await api.history(ids, ['current_a'], isoLocal(day), isoLocal(day + 86400000), '5m');
+      const d = await api.history(ids, ['current_a'], isoLocal(day), isoLocal(day + 86400000 - 1), '5m');
       if (my !== chartSeq) return; clear(); axisT();
       const all = ids.map((id) => seriesOf(d, id, 'current_a'));
       const max = Math.max(4, ...all.flat().map((p) => p.v || 0)) * 1.08;
@@ -386,7 +386,7 @@ async function drawChart() {
       all.forEach((pts, j) => { if (!lowIds.has(ids[j])) path(pts, Y, 'rgba(61,100,180,.55)', 1.1); });
       all.forEach((pts, j) => { if (lowIds.has(ids[j])) path(pts, Y, '#ffb03a', 1.8); });
       $('clegend').innerHTML = `<span><i style="background:#3d64b4"></i>Normal strings</span><span><i style="background:#ffb03a"></i>Below baseline now${lowIds.size ? ` (${[...lowIds].map((x) => x.slice(-4)).join(', ')})` : ''}</span><span>A (amps)</span>`;
-      $('csrc').innerHTML = `<b>GET /history?ids=${iid}.PV01…PV18&amp;metrics=current_a&amp;interval=5m</b>`;
+      $('csrc').innerHTML = `<b>GET /history/chart?ids=${iid}.PV01…PV18&amp;metrics=current_a&amp;interval=5m</b>`;
     } else {
       $('ctitle').textContent = 'Energy, last 14 days';
       const now = clock.nowMs();

@@ -42,8 +42,22 @@ async function call(method, path, { params, body, role, base = CFG.apiBase } = {
   return json;
 }
 
-export const get = (path, params, base) => call('GET', path, { params, base });
-export const post = (path, body, role = 'human', base) => call('POST', path, { body, role, base });
+// Share only concurrent reads; never cache telemetry, failures or operator changes.
+const pendingReads = new Map();
+export const get = (path, params, base = CFG.apiBase) => {
+  const key = base + path + qs(params);
+  if (!pendingReads.has(key)) {
+    const request = call('GET', path, { params, base }).finally(() => {
+      if (pendingReads.get(key) === request) pendingReads.delete(key);
+    });
+    pendingReads.set(key, request);
+  }
+  return pendingReads.get(key);
+};
+export const post = (path, body, role = 'human', base) => {
+  pendingReads.clear();
+  return call('POST', path, { body, role, base }).finally(() => pendingReads.clear());
+};
 
 // HUD sends {action:'play'|'pause', speed}; the platform wants {paused, speed}
 function clockBody(b = {}) {
@@ -79,20 +93,31 @@ export const api = {
   optimizers: (stringId) => get(`/strings/${E(stringId)}/optimizers`),
   optimizerRanking: (metric = 'temp_delta_c', limit = 10) => get(`/plants/${P()}/optimizers/ranking`, { metric: metric === 'temp_delta' ? 'temp_delta_c' : metric, limit }),
 
-  // The platform rejects a query when any id lacks any metric, and has no plant-level series.
-  // So: one query per id (only that id's metrics), and the plant's ac_power_kw is the sum of the 12 inverters.
+  // Batch compatible device metrics within the platform's 48-series limit.
   history: async (ids, metrics, start_time, end_time, interval = '5m', extra = {}) => {
-    ids = [].concat(ids); metrics = [].concat(metrics);
-    const q = (id, ms) => get('/history', { ids: id, metrics: ms.join(','), start_time, end_time, interval, ...extra });
-    const one = async (id) => {
-      if (id === CFG.plantId) return plantSeries(metrics, q);
-      const kind = deviceKind(id), known = HISTORY_METRICS[kind];
-      const ms = known ? metrics.filter((m) => known.includes(m)) : metrics;
-      if (!ms.length) return [];
-      return (await q(id, ms)).series || [];
+    ids = [...new Set([].concat(ids))]; metrics = [...new Set([].concat(metrics))];
+    const q = async (id, ms) => {
+      const data = await get('/history/chart', { ...extra, ids: id, metrics: ms.join(','), start_time, end_time, interval });
+      if (data.truncated) throw new ApiError(502, 'incomplete_history', 'Chart history is incomplete.');
+      return data;
     };
-    const series = (await Promise.all(ids.map(one))).flat();
-    return { interval, series };
+    const groups = new Map(), jobs = [];
+    for (const id of ids) {
+      if (id === CFG.plantId) { jobs.push(plantSeries(metrics, q)); continue; }
+      const known = HISTORY_METRICS[deviceKind(id)];
+      const ms = known ? metrics.filter(m => known.includes(m)) : metrics;
+      if (!ms.length) continue;
+      const key = ms.join(',');
+      if (!groups.has(key)) groups.set(key, { ids: [], metrics: ms });
+      groups.get(key).ids.push(id);
+    }
+    for (const group of groups.values()) {
+      const size = Math.max(1, Math.min(20, Math.floor(48 / group.metrics.length)));
+      for (let i = 0; i < group.ids.length; i += size) {
+        jobs.push(q(group.ids.slice(i, i + size).join(','), group.metrics).then(data => data.series || []));
+      }
+    }
+    return { interval, series: (await Promise.all(jobs)).flat() };
   },
   energy: (start_time, end_time, interval = '1d') => get(`/plants/${P()}/energy`, { start_time, end_time, interval }),
 
@@ -167,9 +192,14 @@ async function plantSeries(metrics, q) {
   if (!metrics.includes('ac_power_kw')) return [];
   const invs = Array.from({ length: 12 }, (_, i) => `INV-${String(i + 1).padStart(2, '0')}`);
   const d = await q(invs.join(','), ['ac_power_kw']);
-  const sum = new Map();
-  for (const s of d.series || []) for (const [t, v] of s.points || []) if (v != null) sum.set(t, (sum.get(t) || 0) + v);
-  const points = [...sum.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([t, v]) => [t, Math.round(v * 10) / 10]);
+  const samples = new Map();
+  for (const s of d.series || []) for (const [t, v] of s.points || []) {
+    if (!samples.has(t)) samples.set(t, new Map());
+    samples.get(t).set(s.id, v);
+  }
+  const points = [...samples.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([t, values]) =>
+    [t, invs.every(id => values.get(id) != null)
+      ? Math.round(invs.reduce((sum, id) => sum + values.get(id), 0) * 10) / 10 : null]);
   return [{ id: CFG.plantId, metric: 'ac_power_kw', points, derived: 'sum of INV-01..INV-12' }];
 }
 
