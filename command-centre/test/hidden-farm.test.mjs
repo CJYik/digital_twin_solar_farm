@@ -15,6 +15,7 @@ test('visibility handles active, background, paused and nested hidden frames', (
   top.document.hidden = false;
   outer.__vsfPaused = true;
   assert.equal(isFrameVisible(inner), false);
+  assert.equal(isFrameVisible(inner, { respectPause: false }), true);
   outer.__vsfPaused = false;
   outer.frameElement.getClientRects = () => [];
   assert.equal(isFrameVisible(inner), false);

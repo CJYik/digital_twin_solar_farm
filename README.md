@@ -36,6 +36,8 @@ npm run vsf:setup    # clone the pinned platform SHA into .vendor/solar-farm and
 
 Daily dashboard curves use the operator-only `/api/v1/history/chart` route: complete published five-minute observations within a one-day window (288 samples for a complete day). Agent/MCP history queries retain their bounded previews. After updating this checkout, rerun `npm run vsf:setup` and restart the platform as well as the gateway. See [chart and performance verification](docs/evidence/chart-performance.md).
 
+The daily Plant and inverter charts have a **Replay** control: reveal the selected day's five-minute observations from 00:00 to the last available sample in about ten seconds. Pause, resume and restart affect only the chart; the farm clock and agents keep their existing state. Changing the date or view resets playback. The 14-day energy view does not use daily replay.
+
 ### Platform data and credentials
 
 The demo uses the platform's out-v3 dataset. Download and unpack it, then create the platform's role tokens, as described in [section 1 of the demo runbook](docs/vsf-demo.md#1-install-the-platform-and-its-data). `python -m vsf_platform init` writes `var/credentials.json` with one token each for `pe`, `ops`, `mgr` and `human`.

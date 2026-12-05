@@ -8,6 +8,8 @@ import { store, startStore, refreshers, invState, stringRatio, STATE_LABEL, fmt,
 import { MAP_SRC } from '../shared/mapLink.js';
 import { profileHTML } from './agentCard.js';
 import { hotspotList, hotspotCount } from './droneResult.js';
+import { createChartReplay, observationAt } from './chartReplay.js';
+import { isFrameVisible } from '../shared/visibility.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -22,6 +24,7 @@ addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('agCard').clas
 let dashOpen = true;
 function back() {
   dashOpen = false;
+  chartReplay.pause();
   if (window.parent && window.parent !== window) window.parent.postMessage({ type: 'vsf:dashboard-close' }, location.origin);
   else location.href = 'index.html';
 }
@@ -333,6 +336,48 @@ async function renderInfo() {
 
 /* ---------------- chart: power & sunlight / inverter strings / 14 days ---------------- */
 let cView = 'plant', chartInv = 9;
+let paintReplay = null, replayTime = Infinity;
+const chartReplay = createChartReplay({
+  isVisible: () => dashOpen && isFrameVisible(window, { respectPause: false }),
+  onChange: ({ state, progress }) => {
+    const button = $('cReplay');
+    const label = state === 'playing' ? 'Pause' : state === 'paused' ? 'Resume' : 'Replay';
+    if (button.textContent !== label) button.textContent = label;
+    button.disabled = state === 'unavailable';
+    $('cRestart').hidden = !['playing', 'paused', 'finished'].includes(state);
+    $('cReplayTime').hidden = !['playing', 'paused', 'finished'].includes(state);
+    if (paintReplay) paintReplay(state, progress);
+  },
+});
+$('cReplay').addEventListener('click', () => chartReplay.state === 'playing' ? chartReplay.pause() : chartReplay.play());
+$('cRestart').addEventListener('click', () => chartReplay.restart());
+document.addEventListener('visibilitychange', () => { if (document.hidden) chartReplay.pause(); });
+addEventListener('pagehide', () => chartReplay.pause());
+
+function installChartReplay(svg, plot, series, day, X, H, padB, W, Y, label) {
+  const points = series.flat().filter(p => Number.isFinite(p.t));
+  const end = points.reduce((last, p) => Math.max(last, p.t), day);
+  const defs = el('defs', {}, svg), clip = el('clipPath', { id: 'chart-replay-clip', clipPathUnits: 'userSpaceOnUse' }, defs);
+  const rect = el('rect', { x: X(day), y: 0, width: X(day + 86400000) - X(day), height: H }, clip);
+  plot.setAttribute('clip-path', 'url(#chart-replay-clip)');
+  const cursor = el('line', { y1: 4, y2: H - padB, stroke: 'rgba(255,255,255,.55)', 'stroke-width': 1, 'stroke-dasharray': '3 3', visibility: 'hidden' }, svg);
+  paintReplay = (state, progress) => {
+    const replaying = ['playing', 'paused', 'finished'].includes(state);
+    replayTime = replaying ? day + Math.floor((end - day) * progress / 300000) * 300000 : Infinity;
+    rect.setAttribute('width', String(X(replaying ? replayTime : day + 86400000) - X(day)));
+    cursor.setAttribute('visibility', replaying ? 'visible' : 'hidden');
+    if (!replaying) { $('ctip').style.opacity = 0; return; }
+    const x = X(replayTime), point = observationAt(series[0], replayTime);
+    cursor.setAttribute('x1', String(x)); cursor.setAttribute('x2', String(x));
+    $('cReplayTime').textContent = hhmm(replayTime);
+    const tip = $('ctip');
+    tip.textContent = label(replayTime, series.map(pts => observationAt(pts, replayTime)));
+    tip.style.left = Math.max(100, Math.min(W - 100, x)) + 'px';
+    tip.style.top = (point && point.v != null ? Y(point.v) : H - padB) + 'px';
+    tip.style.opacity = 1;
+  };
+  chartReplay.load(end > day && points.some(p => p.v != null));
+}
 document.querySelectorAll('[data-v]').forEach((b) => b.addEventListener('click', () => {
   cView = b.dataset.v; document.querySelectorAll('[data-v]').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); drawChart();
 }));
@@ -349,16 +394,23 @@ function fillDays() {
   }
 }
 let chartSeq = 0;
-async function drawChart() {
+async function drawChart({ resetReplay = true } = {}) {
+  // Automatic telemetry refreshes must not replace a running or paused replay snapshot.
+  if (!resetReplay && chartReplay.active) return;
+  paintReplay = null; replayTime = Infinity; chartReplay.load(false);
+  $('ctip').style.opacity = 0;
   fillDays();
   const my = ++chartSeq, svg = $('csvg'), day = +$('cDay').value || dayStartMs(clock.nowMs());
   $('cDay').hidden = cView === 'days';
+  $('cReplay').parentElement.hidden = cView === 'days';
+  svg.onmousemove = null; svg.onmouseleave = null;
   const W = svg.clientWidth || 400, H = svg.clientHeight || 200, padL = 36, padB = 18;
   svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
   const clear = () => { svg.innerHTML = ''; };
   const X = (t) => padL + ((t - day) / 86400000) * (W - padL - 8);
   const axisT = () => { for (let h = 0; h <= 24; h += 3) { el('line', { x1: X(day + h * 3600000), x2: X(day + h * 3600000), y1: 4, y2: H - padB, stroke: 'rgba(255,255,255,.06)' }, svg); el('text', { x: X(day + h * 3600000), y: H - 4, 'font-size': 10, fill: '#6f7a89', 'text-anchor': 'middle' }, svg).textContent = String(h).padStart(2, '0'); } };
-  const path = (pts, Y, color, w = 2, dash) => { let d = '', pen = false, prev = null; for (const p of pts) { if (p.v == null || (prev && p.t - prev > 1200000)) { pen = false; } if (p.v != null) { d += `${pen ? 'L' : 'M'}${X(p.t).toFixed(1)} ${Y(p.v).toFixed(1)}`; pen = true; prev = p.t; } } if (d) el('path', { d, stroke: color, 'stroke-width': w, fill: 'none', ...(dash ? { 'stroke-dasharray': dash } : {}) }, svg); };
+  let plot = svg;
+  const path = (pts, Y, color, w = 2, dash) => { let d = '', pen = false, prev = null; for (const p of pts) { if (p.v == null || (prev && p.t - prev > 1200000)) { pen = false; } if (p.v != null) { d += `${pen ? 'L' : 'M'}${X(p.t).toFixed(1)} ${Y(p.v).toFixed(1)}`; pen = true; prev = p.t; } } if (d) el('path', { d, stroke: color, 'stroke-width': w, fill: 'none', ...(dash ? { 'stroke-dasharray': dash } : {}) }, plot); };
   try {
     if (cView === 'plant') {
       $('ctitle').textContent = 'Power and sunlight';
@@ -367,11 +419,14 @@ async function drawChart() {
       const ac = seriesOf(d, CFG.plantId, 'ac_power_kw'), irr = seriesOf(d, AUX.emi, 'irradiance_w_m2');
       const Y = (v) => H - padB - (v / CAP_AC) * (H - padB - 8), Yi = (v) => H - padB - (v / 1100) * (H - padB - 8);
       for (let k = 0; k <= 4; k++) el('text', { x: padL - 4, y: Y((CAP_AC * k) / 4) + 3, 'font-size': 9.5, fill: '#6f7a89', 'text-anchor': 'end' }, svg).textContent = Math.round((CAP_AC * k) / 4);
-      if (ac.length) el('path', { d: `M${X(ac[0].t)} ${Y(0)}` + ac.filter((p) => p.v != null).map((p) => `L${X(p.t).toFixed(1)} ${Y(p.v).toFixed(1)}`).join('') + `L${X(ac[ac.length - 1].t)} ${Y(0)}Z`, fill: 'rgba(245,166,35,.16)' }, svg);
+      plot = el('g', { 'data-chart-curves': '' }, svg);
+      if (ac.length) el('path', { d: `M${X(ac[0].t)} ${Y(0)}` + ac.filter((p) => p.v != null).map((p) => `L${X(p.t).toFixed(1)} ${Y(p.v).toFixed(1)}`).join('') + `L${X(ac[ac.length - 1].t)} ${Y(0)}Z`, fill: 'rgba(245,166,35,.16)' }, plot);
       path(irr, Yi, '#4cc3dd', 1.4, '3 3'); path(ac, Y, '#f5a623', 2.2);
       $('clegend').innerHTML = '<span><i style="background:#f5a623"></i>Plant AC power (kW)</span><span><i style="background:#4cc3dd"></i>Irradiance (W/m², right scale 0–1,100)</span>';
       $('csrc').innerHTML = '<b>GET /history/chart?ids=INV-01…INV-12,EMI-01&amp;metrics=ac_power_kw,irradiance_w_m2&amp;interval=5m</b> (plant = sum of inverters)';
       hover(svg, ac, X, Y, (p) => `${hhmm(p.t)} · ${fmt(p.v, 0)} kW`);
+      installChartReplay(svg, plot, [ac, irr], day, X, H, padB, W, Y,
+        (t, readings) => `${hhmm(t)} · ${fmt(readings[0]?.v, 0)} kW · ${fmt(readings[1]?.v, 0)} W/m²`);
     } else if (cView === 'inv') {
       const iid = invId(chartInv);
       $('ctitle').textContent = `${iid} string currents`;
@@ -383,10 +438,13 @@ async function drawChart() {
       const Y = (v) => H - padB - (v / max) * (H - padB - 8);
       for (let k = 0; k <= 4; k++) el('text', { x: padL - 4, y: Y((max * k) / 4) + 3, 'font-size': 9.5, fill: '#6f7a89', 'text-anchor': 'end' }, svg).textContent = ((max * k) / 4).toFixed(1);
       const lowIds = new Set((store.strings[iid] || []).filter((s) => s.status === 'low' || s.status === 'zero').map((s) => s.string_id));
+      plot = el('g', { 'data-chart-curves': '' }, svg);
       all.forEach((pts, j) => { if (!lowIds.has(ids[j])) path(pts, Y, 'rgba(61,100,180,.55)', 1.1); });
       all.forEach((pts, j) => { if (lowIds.has(ids[j])) path(pts, Y, '#ffb03a', 1.8); });
       $('clegend').innerHTML = `<span><i style="background:#3d64b4"></i>Normal strings</span><span><i style="background:#ffb03a"></i>Below baseline now${lowIds.size ? ` (${[...lowIds].map((x) => x.slice(-4)).join(', ')})` : ''}</span><span>A (amps)</span>`;
       $('csrc').innerHTML = `<b>GET /history/chart?ids=${iid}.PV01…PV18&amp;metrics=current_a&amp;interval=5m</b>`;
+      installChartReplay(svg, plot, all, day, X, H, padB, W, Y,
+        (t, readings) => `${hhmm(t)} · PV01 ${fmt(readings[0]?.v, 1)} A`);
     } else {
       $('ctitle').textContent = 'Energy, last 14 days';
       const now = clock.nowMs();
@@ -410,8 +468,9 @@ async function drawChart() {
 function hover(svg, pts, X, Y, label) {
   const tip = $('ctip'), fig = $('cfig');
   svg.onmousemove = (e) => {
+    if (chartReplay.state === 'playing') return;
     const r = svg.getBoundingClientRect(), x = e.clientX - r.left;
-    let best = null; for (const p of pts) if (p.v != null && (!best || Math.abs(X(p.t) - x) < Math.abs(X(best.t) - x))) best = p;
+    let best = null; for (const p of pts) if (p.t <= replayTime && p.v != null && (!best || Math.abs(X(p.t) - x) < Math.abs(X(best.t) - x))) best = p;
     if (!best) return; tip.textContent = label(best); tip.style.left = X(best.t) + 'px'; tip.style.top = Y(best.v) + 'px'; tip.style.opacity = 1;
   };
   svg.onmouseleave = () => { tip.style.opacity = 0; };
@@ -615,10 +674,10 @@ bus.on('store:assets', () => { paintMap(); collectDroneTasks(); });
 bus.on('store:plant', (p) => { if (p && p.capacity_kwp) $('plantSub').textContent = `${fmt(p.capacity_kwp / 1000, 2)} MWp · 12 × 185 kW inverters · 216 strings · 1 MWh ESS${p.address ? ' · ' + p.address : ''}`; });
 // re-draw curves after a tick (new point) or after an action rewrote data
 let chartTimer = null;
-const redrawSoon = () => { clearTimeout(chartTimer); chartTimer = setTimeout(() => { drawChart(); if (bView === 'day') drawBatteryDay(); }, 400); };
-bus.on('tick', redrawSoon); bus.on('data:rewritten', redrawSoon);
+const redrawSoon = (resetReplay = false) => { clearTimeout(chartTimer); chartTimer = setTimeout(() => { drawChart({ resetReplay }); if (bView === 'day') drawBatteryDay(); }, 400); };
+bus.on('tick', () => redrawSoon()); bus.on('data:rewritten', () => redrawSoon(true));
 bus.on('sse:state', headerClock);
-addEventListener('resize', redrawSoon);
+addEventListener('resize', () => redrawSoon(true));
 
 drawGauge(0); paintCanvas(null);
 clock.start();

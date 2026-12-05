@@ -180,6 +180,13 @@ header .sub{font-size:12px;color:var(--mute)}
 .fig{position:relative;flex:1;min-height:170px;margin-top:6px}
 .fig svg{position:absolute;inset:0;width:100%;height:100%}
 .chartcard{display:flex;flex-direction:column}
+.charthead{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.chartreplay{display:flex;align-items:center;gap:6px;flex-shrink:0}
+.chartreplay[hidden]{display:none}
+.chartreplay button{border:1px solid var(--line);background:rgba(255,255,255,.05);border-radius:7px;padding:4px 8px;min-height:28px;font-size:11.5px;cursor:pointer}
+.chartreplay button:disabled{opacity:.45;cursor:default}
+.chartreplay button:focus-visible{outline:2px solid var(--warn);outline-offset:2px}
+.chartreplay output{font-size:11px;color:var(--mute);font-variant-numeric:tabular-nums}
 .seg{display:flex;gap:2px;padding:3px;border-radius:10px;background:rgba(255,255,255,.05);margin-left:auto}
 .seg button{border:0;background:transparent;border-radius:7px;padding:4px 10px;font-size:12px;font-weight:600;color:var(--mute);cursor:pointer;min-height:28px}
 .seg [aria-pressed=true]{background:rgba(255,255,255,.14);color:var(--ink)}
@@ -580,7 +587,11 @@ body{overflow:auto}
   </div>
   <div class="row2">
    <div class="card chartcard">
-    <h2 id="ctitle">Power and sunlight</h2>
+    <div class="charthead"><h2 id="ctitle">Power and sunlight</h2><div class="chartreplay" role="group" aria-label="Chart replay">
+     <output id="cReplayTime" aria-label="Chart replay time" aria-live="off" hidden></output>
+     <button id="cReplay" type="button" disabled title="Replay this chart in 10 seconds">Replay</button>
+     <button id="cRestart" type="button" aria-label="Restart chart replay" title="Restart chart replay" hidden>↺</button>
+    </div></div>
     <div class="filt"><select class="dsel" id="cDay" aria-label="Chart date"></select><span class="seg" role="group" aria-label="Chart view"><button type="button" data-v="plant" aria-pressed="true">Plant</button><button type="button" data-v="inv" aria-pressed="false" id="cInvBtn">INV-09</button><button type="button" data-v="days" aria-pressed="false">14 days</button></span></div>
     <div class="fig" id="cfig"><svg id="csvg"></svg><div class="ctip" id="ctip"></div></div>
     <div class="clegend" id="clegend"></div>
