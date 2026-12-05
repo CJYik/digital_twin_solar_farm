@@ -1,6 +1,15 @@
 import './main.js';
+import { dayLabel, hhmm } from '../shared/clock.js';
 import { bus } from '../shared/bus.js';
 import { store } from '../shared/store.js';
+
+const malaysiaTime = document.getElementById('malaysiaTime');
+function updateMalaysiaTime() {
+  const now = Date.now();
+  malaysiaTime.textContent = `${dayLabel(now)} · ${hhmm(now)} MYT`;
+  setTimeout(updateMalaysiaTime, 60000 - now % 60000);
+}
+updateMalaysiaTime();
 
 // Dashboard card → full-screen Command Centre (dashboard.html in an iframe).
 // The platform clock keeps running; only the 3D farm stops drawing while the dashboard is up.

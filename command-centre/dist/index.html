@@ -50,7 +50,8 @@ button{font:inherit;color:inherit}
 #brand{top:14px;left:14px;padding:9px 14px 9px 10px}
 #snd{border:0;background:none;cursor:pointer;font-size:12px;padding:0 4px;opacity:.8;vertical-align:baseline}#snd:hover{opacity:1}
 #brand svg{flex:none}
-#brand .t{font-weight:700;font-size:15px;line-height:1.2}
+#brand .t{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 10px;font-weight:700;font-size:15px;line-height:1.2}
+#malaysiaTime{font-size:12px;font-weight:600;font-variant-numeric:tabular-nums}
 #brand .s{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
 #farmCamera{display:none;top:78px;left:14px;gap:2px;padding:3px;background:rgba(18,23,22,.94)}
 body.story #farmCamera{display:flex}
@@ -179,7 +180,7 @@ body.story .tag .name,body.story .hot{pointer-events:none}
 
 <div id="brand" class="hud">
   <svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true"><circle cx="15" cy="15" r="6" fill="#f5a623"/><g stroke="#f5a623" stroke-width="2.2" stroke-linecap="round"><path d="M15 2.5V6M15 24v3.5M2.5 15H6M24 15h3.5M6.2 6.2l2.4 2.4M21.4 21.4l2.4 2.4M6.2 23.8l2.4-2.4M21.4 8.6l2.4-2.4"/></g></svg>
-  <div><div class="t">Virtual Solar Farm</div><div class="s"><span id="clock">connecting…</span> · <span id="kw">— kW</span> · <span id="wx"></span><button id="snd" type="button" aria-label="Weather sound"></button> <span class="live" id="live" data-state="off">Connecting</span></div></div>
+  <div><div class="t">Virtual Solar Farm <span id="malaysiaTime" title="Current time in Malaysia (UTC+8)"></span></div><div class="s">Farm time <span id="clock">connecting…</span> · <span id="kw">— kW</span> · <span id="wx"></span><button id="snd" type="button" aria-label="Weather sound"></button> <span class="live" id="live" data-state="off">Connecting</span></div></div>
 </div>
 <div id="hint" class="hud">Click a character, an inverter or a panel</div>
 <div id="toasts" aria-live="polite"></div>

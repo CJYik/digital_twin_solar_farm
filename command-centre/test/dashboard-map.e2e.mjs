@@ -46,7 +46,8 @@ async function assertLabelsClear(frame, selector) {
 }
 
 test('Helio keeps the selected anomaly through Dashboard, Overview, and agent reply links', async () => {
-  const page = await browser.newPage({viewport:{width:1440,height:900}});
+  const page = await browser.newPage({viewport:{width:1440,height:900}, timezoneId:'America/Los_Angeles'});
+  await page.clock.setFixedTime(new Date('2026-12-05T16:05:00Z'));
   const targets = [7,8,9,10,11,12].map(n => 'INV-09.PV' + String(n).padStart(2,'0'));
   const incident = {incident_id:'INC-0001', title:'Low output', targets, status:'investigating', assignee:'platform_engineer',
     opened_at:'2026-12-05T09:45:00+08:00'};
@@ -80,6 +81,7 @@ test('Helio keeps the selected anomaly through Dashboard, Overview, and agent re
     const overview = page.frameLocator('#tfarm'), dash = page.frameLocator('#tdash');
     await overview.locator('.tag .name').filter({hasText:'Platform Engineer'}).waitFor();
     await overview.locator('.site').filter({hasText:'Battery storage'}).waitFor({state:'attached'});
+    assert.equal(await overview.locator('#malaysiaTime').innerText(), 'Sun 6 Dec · 00:05 MYT');
     await assertLabelsClear(overview, '.site:not(.crew):visible');
     await tab('Dashboard');
     await dash.locator('#cases summary').filter({hasText:/INC-0001 · in progress/}).waitFor({state:'attached'});
