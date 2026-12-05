@@ -576,7 +576,7 @@ test('without the connectors route the page says connectors are coming', async (
   await page.close();
 });
 
-test('top-left story selection resets the run and waits for a prompt before delegating', async () => {
+test('the quick menu story picker resets the run and waits for a prompt before delegating', async () => {
   const page = await browser.newPage({viewport:{width:1440,height:900}});
   let run = {id:'r1',story:'dust',phase:'ready',prompt:null,incident:null,approvals:[]};
   const starts = [], decisions = [];
@@ -598,7 +598,11 @@ test('top-left story selection resets the run and waits for a prompt before dele
   });
   await page.goto(base+'/helio.html');
   await page.getByText('Waiting for your request',{exact:true}).waitFor();
+  if (!await page.locator('#storyButton').isVisible()) await page.click('#agPanels');
   await page.click('#storyButton');
+  await page.getByRole('dialog').getByRole('button',{name:'Cancel'}).click();
+  await page.getByRole('button',{name:'Open quick menu'}).click();
+  await page.getByRole('button',{name:'Start a story',exact:true}).locator('text').click();
   await page.getByRole('button',{name:'Story 3 · Rain on Inverter 9'}).click();
   await page.waitForFunction(() => document.querySelector('#agLog h2')?.textContent==='Rain on Inverter 9');
   assert.deepEqual(starts,[]);

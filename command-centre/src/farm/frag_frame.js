@@ -3,6 +3,24 @@ const caseMode = window.__INV09_STANDALONE === true || new URLSearchParams(locat
 let advanceCase = null;
 let lastClock = '', lastKw = '';
 let lastNow = performance.now();
+// Agent tags have already been projected and separated by declutter(). Reserve that space first.
+function placeMapLabel(el, point, occupied, canShift = false) {
+  place(el, point);
+  if (el.style.visibility === 'hidden' || !el._w || !el._h) return;
+  if (Math.abs(proj.x) > 1 || Math.abs(proj.y) > 1) { el.style.visibility = 'hidden'; return; }
+  const near = occupied.filter(other => Math.abs(el._x - other._x) < (el._w + other._w) / 2 + 4);
+  const fits = y => y - el._h >= 0 && y <= innerHeight &&
+    near.every(other => y <= other._y - other._h - 4 || y - el._h >= other._y + 4);
+  if (!fits(el._y)) {
+    // Keep GRID/ESS/weather buttons reachable beside their anchors. Omit crowded secondary labels.
+    const candidates = canShift ? near.flatMap(other => [other._y + el._h + 4, other._y - other._h - 4]) : [];
+    const y = candidates.filter(fits).sort((a,b) => Math.abs(a - el._y) - Math.abs(b - el._y))[0];
+    if (y === undefined) { el.style.visibility = 'hidden'; return; }
+    el._y = y;
+    el.style.transform = `translate(${el._x}px, ${y}px) translate(-50%, -100%)`;
+  }
+  occupied.push(el);
+}
 function frame() {
   const now = performance.now(); const rdt = Math.min((now - lastNow) / 1000, 0.2); lastNow = now;
   realT += rdt;
@@ -40,9 +58,18 @@ function frame() {
 
   for (const a of agents) place(a.tagEl, tmp.copy(a.root.position).add(new V3(0, 3.3, 0)));
   declutter();
-  for (const s of siteLabels) place(s.el, s.p);
-  for (const L of invLabels) if (!L.el.hidden) place(L.el, L.p);
-  for (const c of dashChips) place(c.el, c.p);
+  const occupied = agents.map(a => a.tagEl).filter(el => el.style.visibility !== 'hidden');
+  if (DASH) {
+    const showInverters = controls.getDistance() < 70;
+    for (const c of dashChips) {
+      const hide = !!c.id && !showInverters;
+      if (c.el.hidden !== hide) c.el.hidden = hide;
+      if (!c.el.hidden) placeMapLabel(c.el, c.p, occupied, !c.id);
+    }
+  } else {
+    for (const L of invLabels) if (!L.el.hidden) placeMapLabel(L.el, L.p, occupied);
+    for (const s of siteLabels) placeMapLabel(s.el, s.p, occupied);
+  }
   if (!zoneEl.hidden) place(zoneEl, zoneAnchor);
   if (!hotEl.hidden) place(hotEl, tmp.copy(hotspot.position).add(new V3(0, 1.4, 0)));
   if (!crewEl.hidden && tech.anchor) place(crewEl, tech.anchor);

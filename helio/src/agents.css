@@ -8,9 +8,8 @@ body.live[data-tab=agents] #agents{display:grid}
 
 /* conversation list (a div, not a nav: Helio pins every nav to the bottom right) */
 .ag-rail{min-width:0;min-height:0;overflow-y:auto;background:rgba(14,18,24,.8);border-right:1px solid rgba(255,255,255,.09);backdrop-filter:blur(18px)}
-#agStorySlot #storyControl{position:static;padding:12px 12px 0}
-#agStorySlot #storyButton{background:#222630;border:1px solid #484d56;max-width:100%}
-#agStorySlot :is(#storyMenu,#storyNotice){position:static;width:100%;box-sizing:border-box;margin:6px 0 0}
+#agStorySlot{padding:12px 12px 0}
+#agStorySlot #storyButton{background:#222630;border:1px solid #484d56;max-width:100%;padding:8px 12px;border-radius:9px}
 #agList{display:flex;flex-direction:column;gap:4px;padding:16px 10px}
 #agList::before{content:"Agents";padding:0 10px 8px;font-size:12px;font-weight:600;letter-spacing:.1em;text-transform:uppercase;color:#8d918e}
 #agList button{display:flex;align-items:center;gap:12px;padding:10px;border-radius:14px;text-align:left;min-height:64px}

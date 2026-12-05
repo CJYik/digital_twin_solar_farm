@@ -23,7 +23,7 @@ document.body.insertAdjacentHTML("beforeend",`<section id="offline" hidden role=
 <p>Helio shows the farm and the solar-agents agents live, through the team gateway. Nothing is answering at <code>/health</code>.</p>
 <p>Start the platform backend, solar-agents and <code>npm run gateway</code> (see RUN_WITH_BACKEND.md in vsf-command-centre), then open Helio from the gateway, for example <code>http://127.0.0.1:8080/helio.html</code>.</p>
 <button type="button" id="retry" class="btn pri">Try again</button></section>`);
-installStoryPicker();
+const openStoryPicker = installStoryPicker();
 
 /* ---------- live views ---------- */
 function syncFarmStory(f){
@@ -48,9 +48,12 @@ function render(){
   const farm=frame("tfarm","index.html","Live 3D solar farm","#dashCard,#dashView,body.story #ctrl{display:none!important}");
   syncFarmStory(farm);
   if(S.tab==="story")showStory(S.story);else leaveStory();
-  if(S.tab==="agents")mountAgents();
-  const picker=$("storyControl"), parent=S.tab==="agents" ? $("agStorySlot") : document.body;
-  if(picker.parentElement!==parent)parent.append(picker);
+  if(S.tab==="agents"){
+    mountAgents();
+    const button=$("storyButton");
+    button.textContent=storyRun ? RUN_TITLES[storyRun.story]+" ▾" : "Choose a story";
+    button.onclick=openStoryPicker;
+  }
   if(S.tab==="dashboard"){
     const known=!!$("tdash"),f=frame("tdash","dashboard.html","Command Centre dashboard","");
     // the dashboard stops refreshing when its "3D farm" button closes it; tell it when it is shown again
@@ -137,10 +140,13 @@ function go(tab) {
   render();
   if (leavingStory) publish({select:selection, silent:true, farmTime:clock.nowMs()});
 }
-const destinations = menuItems(go, STORY_ORDER.map((id,index) => ({
+const recordedStories = STORY_ORDER.map((id,index) => ({
   id, label:"Story "+(index+1), description:STORIES[id].title,
   action:()=>selectStory(id), available:()=>S.live
-})));
+}));
+const destinations = menuItems(go, [...recordedStories, {
+  id:'live-stories', label:'Start a story', description:'Choose a live investigation', action:openStoryPicker
+}]);
 const bindMenuKeys = mountRadialMenu(destinations, () => S.tab === "story" ? S.story : S.tab);
 
 /* ---------- start: is the platform behind this page? ---------- */
@@ -156,7 +162,7 @@ if (S.live) {
   clock.start(); setInterval(tick, 300);
   setInterval(() => resolveSelection(selection), 5000);
 }
-if(storyRun){S.tab="agents";enableStoryChat(storyRun);$("storyNotice").hidden=true;$("storyButton").textContent=RUN_TITLES[storyRun.story]+" ▾";$("storyButton").title=RUN_TITLES[storyRun.story]}
+if(storyRun){S.tab="agents";enableStoryChat(storyRun);$("storyNotice").hidden=true;$("storyHeading").textContent="Start a story · Current: "+RUN_TITLES[storyRun.story]}
 document.body.classList.toggle("live",S.live);
 boot.step(.9,S.live?"Waking the agents":"The agents are offline");
 render();

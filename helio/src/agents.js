@@ -906,7 +906,7 @@ export function mountAgents() {
     S.mounted = true;
     const css = document.createElement('style'); css.textContent = CSS; document.head.append(css);
     document.body.insertAdjacentHTML('beforeend', `<section id="agents" aria-label="Agents">
-      <div class="ag-rail" id="agRail"><div id="agStorySlot"></div><div id="agList" role="navigation" aria-label="Agents"></div></div>
+      <div class="ag-rail" id="agRail"><div id="agStorySlot"><button type="button" id="storyButton" aria-haspopup="dialog" aria-controls="storyMenu">Choose a story</button></div><div id="agList" role="navigation" aria-label="Agents"></div></div>
       <main class="ag-chat"><header class="ag-top">
           <fieldset id="agTabs" aria-label="Open conversations"></fieldset>
           <div class="ag-picker-anchor"><button id="agPickerToggle" aria-label="Open conversations and agents" title="Conversations and agents" aria-controls="agPicker" aria-expanded="false">+</button>
