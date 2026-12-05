@@ -236,17 +236,19 @@ class OperationsRuntime:
 
     async def execute(self, run, trace):
         code, detail, reply = "interrupted", "The conversation task was interrupted.", None
+        deadline = asyncio.timeout_at(run.deadline)
         try:
             if self.proxy is None:
                 raise DiagnosisHalt("provider_unavailable", "Configure a model endpoint in .env to answer this message.")
-            async with asyncio.timeout(run.deadline - monotonic()):
+            async with deadline:
                 reply = await self.run_agent(run, trace)
             trace.check_time()
             if not isinstance(reply, str) or not reply.strip() or len(reply) > MAX_PARTIAL_CHARS:
                 raise DiagnosisHalt("invalid_output", "The role did not return a bounded text reply.")
             code, detail = "validated", "The addressed role returned its reply."
         except asyncio.CancelledError:
-            pass
+            if deadline.expired() or monotonic() >= run.deadline:
+                code, detail = "timeout", "The conversation exceeded its original deadline."
         except (TimeoutError, APITimeoutError):
             code, detail = "timeout", "The conversation exceeded its activity, request or root deadline."
         except DiagnosisHalt as exc:

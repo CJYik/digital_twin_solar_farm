@@ -1,5 +1,6 @@
 // Selecting a story resets the dedicated farm. The operator starts the investigation explicitly.
 import {STORIES, STORY_ORDER} from './story.js';
+import {userMessage} from '../../command-centre/src/shared/uiText.js';
 const $ = id => document.getElementById(id);
 export const RUN_TITLES = {dust:STORIES.dust.title, crack:STORIES.crack.title, rain:'Rain on Inverter 9'};
 const pause = ms => new Promise(resolve => setTimeout(resolve,ms));
@@ -35,7 +36,7 @@ export async function selectLiveStory(id) {
     if (!response.ok) throw new Error((await response.json()).error || 'Could not reset the farm.');
     await waitForStory(id, s.run);
     location.reload();
-  } catch (e) { notice.textContent = e.message; resetting = false; }
+  } catch (e) { notice.textContent = userMessage(e, 'The story farm could not be reset. Please try again.'); resetting = false; }
 }
 async function waitForStory(id, previous) {
   for (;;) {

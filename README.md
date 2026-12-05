@@ -56,7 +56,7 @@ VSF_CLOCK_START=2026-12-05T09:45:00+08:00 npm run vsf:serve -- \
 curl -fsS http://127.0.0.1:8001/health
 ```
 
-The platform starts paused. The first start on a new database can take several minutes; wait until `/health` reports `"status": "ready"`. Use a separate `--database` for each scenario. [Section 2 of the demo runbook](docs/vsf-demo.md#2-start-the-platform-on-main) has the details.
+The platform starts running at 1× by default; set `VSF_PAUSED=1` for a deliberately paused demo. The dashboard refreshes every five wall-clock minutes, uses one date selector, and replays each data card independently at 24 hours per five seconds (shorter days finish proportionally sooner). Historical viewing and card replay do not move the platform clock. The first start on a new database can take several minutes; wait until `/health` reports `"status": "ready"`. Use a separate `--database` for each scenario. [Section 2 of the demo runbook](docs/vsf-demo.md#2-start-the-platform-on-main) has the details.
 
 ### Model endpoint
 

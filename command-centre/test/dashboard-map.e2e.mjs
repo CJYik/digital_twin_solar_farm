@@ -48,17 +48,19 @@ async function assertLabelsClear(frame, selector) {
 test('Helio keeps the selected anomaly through Dashboard, Overview, and agent reply links', async () => {
   const page = await browser.newPage({viewport:{width:1440,height:900}});
   const targets = [7,8,9,10,11,12].map(n => 'INV-09.PV' + String(n).padStart(2,'0'));
-  const incident = {incident_id:'INC-0001', title:'Low output', targets, status:'investigating', assignee:'platform_engineer'};
+  const incident = {incident_id:'INC-0001', title:'Low output', targets, status:'investigating', assignee:'platform_engineer',
+    opened_at:'2026-12-05T09:45:00+08:00'};
   const time = '2026-12-05T10:25:00+08:00';
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   try {
     page.setDefaultTimeout(60000);
     await page.route('**/health', r => r.fulfill({json:{ok:true, playback:{time,paused:true,speed:1}}}));
-    await page.route('**/api/v1/incidents?*', r => r.fulfill({json:{ok:true,data:{items:[incident]}}}));
-    await page.route('**/api/v1/incidents?source=historical', r => r.fulfill({json:{ok:true,data:{items:[
-      incident, {incident_id:'INC-0002', title:'Completed cleaning', status:'resolved', loss_kwh:42, cost:0}
-    ]}}}));
+    await page.route('**/api/v1/incidents?*', r => r.fulfill({json:{ok:true,data:{items:
+      new URL(r.request().url()).searchParams.has('status') ? [incident] : [incident,
+        {incident_id:'INC-0002', title:'Completed cleaning', status:'resolved', loss_kwh:42, cost:0,
+          opened_at:'2026-12-04T09:00:00+08:00', closed_at:'2026-12-05T09:00:00+08:00'}], next_cursor:null,
+    }}}));
     await page.route('**/api/v1/incidents/INC-0001', r => r.fulfill({json:{ok:true,data:{...incident,timeline:[]}}}));
     await page.route('**/api/v1/analytics/anomalies?*', r => r.fulfill({json:{ok:true,data:{items:[
       {anomaly_id:'ANO-0001',incident_id:incident.incident_id,rule:'Below baseline',targets,detected_at:time}

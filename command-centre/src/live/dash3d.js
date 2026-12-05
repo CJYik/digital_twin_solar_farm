@@ -7,7 +7,7 @@ function init(host, D, opts = {}) {
   const W = () => host.clientWidth, H = () => host.clientHeight;
   let renderer;
   try { renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true }); }
-  catch (e) { host.innerHTML = '<p style="padding:20px;color:#a3adba">3D needs WebGL, which this browser has turned off.</p>'; return null; }
+  catch (e) { host.innerHTML = '<p style="padding:20px;color:#a3adba">The 3D view is unavailable in this browser. Try a recent version of Chrome, Edge or Safari.</p>'; return null; }
   renderer.setPixelRatio(Math.min(2, devicePixelRatio || 1));
   renderer.setSize(W(), H());
   renderer.setClearColor(0x000000, 0);

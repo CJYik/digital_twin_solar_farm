@@ -52,7 +52,7 @@ nav button{font:inherit;cursor:pointer}
       <span data-a="ops" style="--ac:#f59e0b"><i>FO</i>Field Ops Manager</span>
       <span data-a="fm" style="--ac:#a78bfa"><i>FM</i>Farm Manager</span>
     </fieldset>
-    <p class="b-note">Live farm · solar-agents</p>
+    <p class="b-note">Live farm · AI operations</p>
   </div>
 </div>
 <script>
@@ -65,8 +65,8 @@ window.__boot={
 };
 </script>
 <section id="offline" hidden role="alert"><h1>The agents are offline</h1>
-<p>Helio shows the farm and the solar-agents agents live, through the team gateway. Nothing is answering at <code>/health</code>.</p>
-<p>Start the platform backend, solar-agents and <code>npm run gateway</code> (see RUN_WITH_BACKEND.md in vsf-command-centre), then open Helio from the gateway, for example <code>http://127.0.0.1:8080/helio.html</code>.</p>
+<p>We can’t connect to your farm right now. Live readings and agent updates are temporarily unavailable.</p>
+<p>Please try again when the connection is restored.</p>
 <button type="button" id="retry" class="btn pri">Try again</button></section>
 <p id="viewStatus" role="alert" hidden>This view could not load. <button type="button" id="retryView">Reload</button></p>
 <script type="module">

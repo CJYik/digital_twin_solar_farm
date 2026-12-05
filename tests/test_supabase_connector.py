@@ -7,6 +7,7 @@ import httpx
 import pytest
 
 from backend.connector_contracts import ConnectorError
+from backend.connector_secrets import read_private_secret
 from backend.supabase_protocol import endpoint, read_only_sql
 from tests.supabase_fake import PROJECT, supabase_app
 from tests.connector_chat import app_for, client_for, completed, request_body, submit
@@ -140,7 +141,9 @@ def test_sign_in_with_supabase_grants_a_read_only_agent_query(tmp_path, monkeypa
         source = current(client, source_id)
         assert source["signed_in"] and source["configuration_revision"] == 2 and source["last_test"] is None
         stored, = (tmp_path / ".connector-secrets").iterdir()
-        assert stored.stat().st_mode & 0o777 == 0o600 and SECRETS[0] in stored.read_text()
+        # The bounded reader validates POSIX mode or Windows private ACLs on the opened handle.
+        assert read_private_secret(tmp_path / 'farm.sqlite', stored.name, 16 * 1024) == stored.read_text()
+        assert SECRETS[0] in stored.read_text()
 
         # The signed-in account's projects, read with the projects:read scope. Malformed entries are dropped.
         assert projects(client, source) == [

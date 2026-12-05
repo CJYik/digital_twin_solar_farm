@@ -1,4 +1,4 @@
-"""Write-only connector credentials stored as mode-0600 files beside the workspace database."""
+"""Write-only connector credentials in private files beside the workspace database."""
 
 import os
 import re
@@ -14,17 +14,39 @@ def secret_path(path, ref):
     return Path(path).parent / ".connector-secrets" / ref
 
 
-def load_secret(path, ref):
+def open_private(location, *, writing=False):
+    if os.name == "nt":
+        from .windows_private_files import open_private as windows_open
+        return windows_open(location, writing=writing)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL if writing else os.O_RDONLY | os.O_NOFOLLOW
+    fd = os.open(location, flags, 0o600)
+    try:
+        if writing:
+            os.fchmod(fd, 0o600)
+        if not stat.S_ISREG(os.fstat(fd).st_mode) or stat.S_IMODE(os.fstat(fd).st_mode) != 0o600:
+            raise PermissionError("Credential file permissions are not private.")
+        return fd
+    except BaseException:
+        os.close(fd)
+        if writing:
+            Path(location).unlink(missing_ok=True)
+        raise
+
+
+def read_private_secret(path, ref, limit):
     if not ref or not re.fullmatch(r"[a-f0-9]{32}", ref):
         return None
     try:
-        with os.fdopen(os.open(secret_path(path, ref), os.O_RDONLY | os.O_NOFOLLOW), encoding="ascii") as file:
-            if stat.S_IMODE(os.fstat(file.fileno()).st_mode) != 0o600:
-                return None
-            value = file.read(513)
-            return value if valid_secret(value) else None
+        with os.fdopen(open_private(secret_path(path, ref)), encoding="ascii") as file:
+            value = file.read(limit + 1)
+            return value if 0 < len(value) <= limit else None
     except (OSError, UnicodeError):
         return None
+
+
+def load_secret(path, ref):
+    value = read_private_secret(path, ref, 512)
+    return value if valid_secret(value) else None
 
 
 def valid_secret(value):
@@ -45,10 +67,13 @@ class SecretChanges:
         ref = uuid4().hex
         location = secret_path(self.path, ref)
         try:
-            location.parent.mkdir(mode=0o700, exist_ok=True)
-            with os.fdopen(os.open(location, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="ascii") as file:
+            if os.name == "nt":
+                from .windows_private_files import ensure_private_directory
+                ensure_private_directory(location.parent)
+            else:
+                location.parent.mkdir(mode=0o700, exist_ok=True)
+            with os.fdopen(open_private(location, writing=True), "w", encoding="ascii") as file:
                 self.created.append(ref)
-                os.fchmod(file.fileno(), 0o600)
                 file.write(value)
                 file.flush()
                 os.fsync(file.fileno())

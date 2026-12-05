@@ -145,7 +145,7 @@ test('the Agents tab lists the three agents and shows a run that stopped', async
   assert.deepEqual(await page.locator('#agList button b').allTextContents(), ['Solar Operations', 'Farm Manager', 'Platform Engineer', 'Field Ops Manager']);
   await page.locator('#agLog').getByText('The evidence cannot name the fault yet.').waitFor();
   assert.equal(await page.locator('body').getAttribute('data-tab'), 'agents');
-  await page.getByText('Stopped · repeat guard').first().waitFor();
+  await page.getByText('Stopped · repeated action limit').first().waitFor();
   assert.match(await page.locator('.ag-runs').innerText(), /Startup review[\s\S]*17 tool calls[\s\S]*Approval requested · INC-0002/);
   assert.deepEqual(page.errors, []);
   await page.close();
@@ -193,7 +193,7 @@ test('agent text is shown as text, never as markup', async () => {
 test('without the runs route the Activity panel says so instead of failing', async () => {
   runsRoute = false;
   const page = await openAgents();
-  await page.getByText('Run history needs the gateway route').waitFor();
+  await page.getByText('Activity history is unavailable right now.').waitFor();
   assert.deepEqual(page.errors, []);
   await page.close();
 });
@@ -348,7 +348,7 @@ test('a group message goes to whoever Replies names', async () => {
 test('without the feed route the group still chats and says the agent feed is coming', async () => {
   runsRoute = true; feedRoute = false; chats.group = [];
   const page = await openAgents(null);
-  await page.locator('#agLog').getByText('needs the gateway route /agent/feed').waitFor();
+  await page.locator('#agLog').getByText('Team activity is unavailable right now. You can still use the conversation.').waitFor();
   assert.deepEqual(page.errors, []);
   feedRoute = true;
   await page.close();
@@ -410,16 +410,16 @@ test('Soul, Memory and Tools are edited in Settings and saved together as one re
   runsRoute = true; settings = SETTINGS(); patched = []; conflict = false;
   const page = await openAgents('mgr');
   await openSettings(page, 'soul');
-  const soul = page.getByRole('textbox', {name: 'SOUL.md'});
+  const soul = page.getByRole('textbox', {name: 'Instructions'});
   assert.equal(await soul.inputValue(), '# Farm Manager\n\nYou coordinate the investigation.');
-  assert.equal(await page.locator('#agSaveState').innerText(), 'Revision 0');
+  assert.equal(await page.locator('#agSaveState').innerText(), 'Saved version 0');
   assert.equal(await page.locator('#agSave').isDisabled(), true);
   await soul.fill('# Farm Manager\n\nYou coordinate. Ask before cleaning.');
   assert.equal(await page.locator('#agSaveState').innerText(), 'Unsaved changes');
   // the edit survives moving to another page of Settings
   await page.click('.ag-back');
   await page.click('#agSide button[data-sub=memory]');
-  await page.getByRole('textbox', {name: 'MEMORY.md'}).fill('Crew B prefers mornings.\nThe east gate is locked after 18:00.');
+  await page.getByRole('textbox', {name: 'Memory notes'}).fill('Crew B prefers mornings.\nThe east gate is locked after 18:00.');
   await page.click('.ag-back');
   await page.click('#agSide button[data-sub=tools]');
   const tool = page.getByRole('switch', {name: 'Get incident'});
@@ -429,7 +429,7 @@ test('Soul, Memory and Tools are edited in Settings and saved together as one re
   await page.getByRole('status').filter({hasText: 'Saved. Instructions apply to new runs.'}).waitFor();
   assert.deepEqual(patched, [{role: 'mgr', revision: 0, soul: '# Farm Manager\n\nYou coordinate. Ask before cleaning.',
     memory: 'Crew B prefers mornings.\nThe east gate is locked after 18:00.', disabled_tools: ['get_incident']}]);
-  assert.equal(await page.locator('#agSaveState').innerText(), 'Revision 1');
+  assert.equal(await page.locator('#agSaveState').innerText(), 'Saved version 1');
   await page.click('.ag-back');
   assert.match(await page.locator('#agSide button[data-sub=tools]').innerText(), /2 of 3/);
   assert.deepEqual(page.errors, []);
@@ -472,7 +472,7 @@ test('saving other settings leaves the model and thinking level unchosen', async
   runsRoute = true; settings = SETTINGS(); Object.assign(settings.mgr, MODEL_CHOICE, {model: 'gpt-5.5'}); patched = []; conflict = false;
   const page = await openAgents('mgr');
   await openSettings(page, 'soul');
-  await page.getByRole('textbox', {name: 'SOUL.md'}).fill('# Farm Manager\n\nShorter answers.');
+  await page.getByRole('textbox', {name: 'Instructions'}).fill('# Farm Manager\n\nShorter answers.');
   await page.click('#agSave');
   await page.getByRole('status').filter({hasText: 'Saved. Instructions apply to new runs.'}).waitFor();
   assert.equal(patched.length, 1);
@@ -489,13 +489,13 @@ test('a save over a newer revision says so and offers the saved settings back', 
   runsRoute = true; settings = SETTINGS(); patched = []; conflict = true;
   const page = await openAgents('mgr');
   await openSettings(page, 'soul');
-  await page.getByRole('textbox', {name: 'SOUL.md'}).fill('# Farm Manager\n\nChanged.');
+  await page.getByRole('textbox', {name: 'Instructions'}).fill('# Farm Manager\n\nChanged.');
   await page.click('#agSave');
   await page.getByRole('alert').filter({hasText: 'These settings changed since you opened them.'}).waitFor();
   conflict = false;
   await page.getByRole('button', {name: 'Reload saved settings'}).click();
-  await page.waitForFunction(() => document.querySelector('#agSaveState')?.textContent === 'Revision 0');
-  assert.equal(await page.getByRole('textbox', {name: 'SOUL.md'}).inputValue(), '# Farm Manager\n\nYou coordinate the investigation.');
+  await page.waitForFunction(() => document.querySelector('#agSaveState')?.textContent === 'Saved version 0');
+  assert.equal(await page.getByRole('textbox', {name: 'Instructions'}).inputValue(), '# Farm Manager\n\nYou coordinate the investigation.');
   settings = null;
   await page.close();
 });
@@ -504,9 +504,9 @@ test('without the settings route Soul stays readable and says editing is coming'
   runsRoute = true; settings = null;
   const page = await openAgents('mgr');
   await openSettings(page, 'soul');
-  await page.locator('#agSide').getByText('Editing needs the gateway route /agent/settings (coming).').waitFor();
+  await page.locator('#agSide').getByText('Settings editing is unavailable right now.').waitFor();
   assert.match(await page.locator('#agSide').innerText(), /You coordinate the investigation\./);
-  assert.equal(await page.getByRole('textbox', {name: 'SOUL.md'}).count(), 0);
+  assert.equal(await page.getByRole('textbox', {name: 'Instructions'}).count(), 0);
   await page.close();
 });
 
@@ -581,7 +581,7 @@ test('without the connectors route the page says connectors are coming', async (
   runsRoute = true; settings = SETTINGS(); connectors = null;
   const page = await openAgents('mgr');
   await openSettings(page, 'connectors');
-  await page.locator('#agSide').getByText('Connectors need the gateway route /agent/connectors (coming).').waitFor();
+  await page.locator('#agSide').getByText('Sources are unavailable right now.').waitFor();
   settings = null;
   await page.close();
 });
@@ -745,6 +745,42 @@ test('daily reports keep table cells, totals and emphasis, and chart only compar
     const fits = await card.locator('.ag-table-scroll').evaluate(el =>
       el.scrollWidth >= el.clientWidth && el.getBoundingClientRect().right <= innerWidth + 1);
     assert.ok(fits, 'the table scrolls inside the mobile conversation');
+  } finally { await page.close(); }
+});
+
+test('a failed new conversation keeps the transcript and allows retry without exposing internal errors', async () => {
+  const page = await browser.newPage({viewport:{width:1440,height:900}});
+  const suffix = 'b'.repeat(32), threads = [{id:'solar-operations',label:'Original conversation'}];
+  let creates = 0;
+  await page.route('**/agent/chat/group/threads', route => {
+    if (route.request().method() === 'POST') {
+      if (++creates === 1) return route.fulfill({status:500,json:{detail:'sqlite3.OperationalError in /agent/chat/group/threads'}});
+      threads.push({id:'solar-operations--'+suffix,label:'Conversation 2'});
+    }
+    return route.fulfill({json:threads});
+  });
+  await page.route('**/agent/chat/group/messages?*', route => route.fulfill({json:{context_epoch:1,
+    turns:new URL(route.request().url()).searchParams.has('thread') ? [] : [turn('kept','Keep this discussion','Previous result.')],
+  }}));
+  try {
+    await page.goto(base + '/helio.html');
+    await page.getByRole('button',{name:'Open quick menu'}).click();
+    await page.getByRole('button',{name:'Agents',exact:true}).locator('text').click();
+    const message = page.locator('#agLog').getByText('Keep this discussion',{exact:true});
+    await message.waitFor();
+    const launcher = page.getByRole('button',{name:'Open conversations and agents'});
+    await launcher.click();
+    await page.getByRole('button',{name:'New thread in Solar Operations'}).click();
+    await page.locator('#agLog').getByText('The conversation could not be updated. Please try again.',{exact:true}).waitFor();
+    assert.ok(await message.isVisible());
+    assert.doesNotMatch(await page.locator('#agLog').innerText(), /sqlite3|OperationalError|\/agent\//);
+    await launcher.click();
+    await page.getByRole('button',{name:'New thread in Solar Operations'}).click();
+    await page.locator(`#agTabs [data-thread="${suffix}"][aria-pressed=true]`).waitFor();
+    assert.equal(creates,2);
+    assert.equal(await message.count(),0);
+    await page.locator('#agTabs [data-thread=""]').click();
+    await message.waitFor();
   } finally { await page.close(); }
 });
 

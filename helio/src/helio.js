@@ -176,7 +176,7 @@ function checkLive(){
   const t=new Promise(r=>setTimeout(()=>r(null),1500));
   return Promise.race([fetch("/health",{cache:"no-store"}).then(r=>r.ok?r.json():null).catch(()=>null),t]).then(h=>!!(h&&h.playback));
 }
-boot.step(.6,"Connecting to the platform");
+boot.step(.6,"Connecting to your farm");
 if ((!initialView || initialView === 'agents') && await readStory()) S.tab='agents';
 S.live=await checkLive();
 if (S.live) {

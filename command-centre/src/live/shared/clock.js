@@ -1,3 +1,4 @@
+import { userMessage } from '../../shared/uiText.js';
 // Simulation clock. The platform's "now" is always the replay clock (GET /health → playback),
 // never the browser clock. Between syncs the page extrapolates with `speed`.
 import { api, CFG } from './api.js';
@@ -53,7 +54,7 @@ export const clock = {
       if (body.speed) st.speed = Number(body.speed);
       bus.emit('clock:mode', { speed: st.speed, paused: st.paused, branch: st.branch });
     }
-    try { clock.apply(await api.simClock(body)); } catch (e) { bus.emit('toast', { text: `Clock: ${e.message}`, tone: 'warn' }); }
+    try { clock.apply(await api.simClock(body)); } catch (e) { bus.emit('toast', { text: userMessage(e, 'The farm clock could not be updated. Please try again.'), tone: 'warn' }); }
     await clock.sync();
   },
   start() {

@@ -53,7 +53,7 @@ function serve(argv) {
   }
   const flags = { '--data-dir': 'VSF_DATA_DIR', '--scenario': 'VSF_SCENARIO', '--port': 'VSF_PORT',
     '--database': 'VSF_DATABASE', '--credentials': 'VSF_CREDENTIALS_FILE' };
-  const env = { ...process.env, VSF_HOST: '127.0.0.1', VSF_PAUSED: '1' };
+  const env = { ...process.env, VSF_HOST: '127.0.0.1', VSF_PAUSED: process.env.VSF_PAUSED ?? '0', VSF_SPEED: process.env.VSF_SPEED ?? '1' };
   for (let index = 0; index < argv.length; index += 2) {
     const name = flags[argv[index]];
     if (!name || argv[index + 1] === undefined) {

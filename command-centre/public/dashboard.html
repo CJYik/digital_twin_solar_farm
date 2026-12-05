@@ -502,6 +502,17 @@ body{overflow:auto}
 .mapcard [hidden]{display:none!important}
 #mapFrame{position:absolute;inset:0;width:100%;height:100%;border:0;display:block}
 .map .hint3d{z-index:2;pointer-events:none}
+/* Let cards grow to fit the full battery plot and its legend. */
+.col>.card{flex-shrink:0;min-width:0}
+.bday{height:auto;min-height:246px}
+.bfig{flex:none;height:210px;min-height:210px}
+.bday .clegend{padding-bottom:4px}
+.card h2:has(.chartreplay){display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.dashboard-date{grid-column:1/-1;order:-2;display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+.dashboard-date label{font-weight:600}
+.dashboard-date span{color:var(--mute);font-size:12px}
+.wall>header{order:-3}
+.wall{grid-template-rows:auto auto auto!important}
 </style>
 </head>
 <body>
@@ -526,16 +537,18 @@ body{overflow:auto}
    <span class="hc" id="hClock"><i style="background:var(--dim)"></i><span>connecting…</span></span>
    <span class="hc" id="hHealth"><i style="background:var(--dim)"></i><span>Device health</span></span>
    <span class="hc" id="hInc"><i style="background:var(--dim)"></i><span>Incidents</span></span>
-   <span class="hc" id="hNext" title="New data arrives every 5 minutes of plant time"><svg class="ring" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle cx="10" cy="10" r="8" fill="none" stroke="rgba(255,255,255,.12)" stroke-width="2.5"/><circle id="cd" cx="10" cy="10" r="8" fill="none" stroke="#4cc3dd" stroke-width="2.5" stroke-dasharray="50.3" stroke-dashoffset="0" transform="rotate(-90 10 10)"/></svg><span>Next data <b class="mono" id="cdt">–</b></span></span>
+   <span class="hc" id="hNext" title="Refresh dashboard data every 5 minutes"><svg class="ring" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle cx="10" cy="10" r="8" fill="none" stroke="rgba(255,255,255,.12)" stroke-width="2.5"/><circle id="cd" cx="10" cy="10" r="8" fill="none" stroke="#4cc3dd" stroke-width="2.5" stroke-dasharray="50.3" stroke-dashoffset="0" transform="rotate(-90 10 10)"/></svg><span>Next data <b class="mono" id="cdt">–</b></span></span>
    <button class="hc tog" id="srcBtn" type="button" aria-pressed="false">Data sources</button>
    <button id="closeDash" type="button" aria-label="Back to 3D farm"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3L5 8l5 5" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg><span>3D farm</span></button>
   </div>
  </header>
 
+ <div class="dashboard-date"><label for="dashboardDate">Dashboard date</label><select class="dsel" id="dashboardDate"></select><span id="dateStatus" role="status">Loading data…</span></div>
+
  <!-- LEFT -->
  <div class="col">
   <div class="card tilt">
-   <h2><span>Live AC power</span><span class="r" id="gCap">of 2,220 kW</span></h2>
+   <h2 id="powerHeading"><span id="powerTitle">Live AC power</span><span class="r" id="gCap">of 2,220 kW</span></h2>
    <div class="gauge"><svg viewBox="0 0 300 190" id="gauge" aria-hidden="true"></svg><div class="gv"><b class="mono" id="gnum">—</b><small id="gSub">kW</small></div></div>
    <div class="trio">
     <div><b class="mono" id="tE">—</b><span>kWh today</span></div>
@@ -545,8 +558,8 @@ body{overflow:auto}
    <div class="src"><b>GET /plants/{id}/realtime</b> ac_power_kw, energy_today_kwh, revenue_today, performance_ratio_today</div>
   </div>
   <div class="card tilt">
-   <h2>Battery &amp; grid</h2>
-   <div class="filt"><span class="seg bseg" role="group" aria-label="Battery view"><button type="button" data-bv="now" aria-pressed="true">Now</button><button type="button" data-bv="day" aria-pressed="false">Day curve</button></span><select class="dsel" id="bDay" aria-label="Day" hidden></select></div>
+   <h2 id="batteryHeading">Battery &amp; grid</h2>
+   <div class="filt"><span class="seg bseg" role="group" aria-label="Battery view"><button type="button" data-bv="now" aria-pressed="true">Now</button><button type="button" data-bv="day" aria-pressed="false">Day curve</button></span></div>
    <div class="bg2" id="bNow">
     <div class="cell" id="bCell" aria-label="Battery charge">
      <svg viewBox="0 0 96 132" aria-hidden="true">
@@ -568,7 +581,7 @@ body{overflow:auto}
     </div>
    </div>
    <div class="bday" id="bDayV" hidden><div class="fig bfig"><svg id="bsvg" aria-label="Battery charge and grid export over the day"></svg><div class="ctip" id="btip"></div></div>
-   <div class="clegend"><span><i style="background:#7be0a6"></i>Battery %</span><span><i style="background:rgba(123,224,166,.6)"></i>Charge / <i style="background:rgba(240,162,58,.7)"></i>discharge</span><span><i style="background:#1aa3c4"></i>Grid export</span></div></div>
+   <div class="clegend"><span><i style="background:#7be0a6"></i>Battery %</span><span><i style="background:#1aa3c4"></i>Grid export</span></div></div>
    <div class="src"><b>GET /devices/ESS-01/realtime</b> · <b>/devices/METER-01/realtime</b> · <b>/devices/ACD-01/realtime</b> · <b>GET /history?ids=ESS-01,METER-01</b></div>
   </div>
  </div>
@@ -576,7 +589,7 @@ body{overflow:auto}
  <!-- CENTRE -->
  <div class="col centre">
   <div class="card mapcard" id="mapCard">
-   <h2><span id="mapTitle">Live 3D plant</span>
+   <h2 id="mapHeading"><span id="mapTitle">Live 3D plant</span>
     <span class="maptools"><button type="button" data-mode="panel" aria-pressed="true">Panels</button><button type="button" data-mode="heat" aria-pressed="false">Output vs baseline</button><button type="button" data-focus="issue">Fly to issue</button><button type="button" data-focus="all">Whole plant</button></span>
    </h2>
    <div class="map" id="map"><div class="mtip" id="mtip"></div>
@@ -590,16 +603,16 @@ body{overflow:auto}
    <div class="card chartcard">
     <div class="charthead"><h2 id="ctitle">Power and sunlight</h2><div class="chartreplay" role="group" aria-label="Chart replay">
      <output id="cReplayTime" aria-label="Chart replay time" aria-live="off" hidden></output>
-     <button id="cReplay" type="button" disabled title="Replay this chart in 10 seconds">Replay</button>
+     <button id="cReplay" type="button" disabled title="Replay at 24 hours in 5 seconds">Replay</button>
      <button id="cRestart" type="button" aria-label="Restart chart replay" title="Restart chart replay" hidden>↺</button>
     </div></div>
-    <div class="filt"><select class="dsel" id="cDay" aria-label="Chart date"></select><span class="seg" role="group" aria-label="Chart view"><button type="button" data-v="plant" aria-pressed="true">Plant</button><button type="button" data-v="inv" aria-pressed="false" id="cInvBtn">INV-09</button><button type="button" data-v="days" aria-pressed="false">14 days</button></span></div>
+    <div class="filt"><span class="seg" role="group" aria-label="Chart view"><button type="button" data-v="plant" aria-pressed="true">Plant</button><button type="button" data-v="inv" aria-pressed="false" id="cInvBtn">INV-09</button><button type="button" data-v="days" aria-pressed="false">14 days</button></span></div>
     <div class="fig" id="cfig"><svg id="csvg"></svg><div class="ctip" id="ctip"></div></div>
     <div class="clegend" id="clegend"></div>
     <div class="src" id="csrc"></div>
    </div>
    <div class="card vid">
-    <h2>Drone &amp; thermal<span class="r mono" id="vMeta">no flight yet</span></h2>
+    <h2 id="droneHeading">Drone &amp; thermal<span class="r mono" id="vMeta">no flight yet</span></h2>
     <div class="vwrap" id="vwrap"><canvas id="vcv" aria-label="Drone inspection view"></canvas><video id="vvid" playsinline muted loop hidden></video><img id="vimg" alt="" hidden></div>
     <div class="vctl">
      <button type="button" id="vRgb" aria-pressed="true">RGB</button><button type="button" id="vIr" aria-pressed="false">Thermal</button>
@@ -609,7 +622,7 @@ body{overflow:auto}
     <div class="src"><b>GET /tasks/{id}</b> result.finding, coverage, hotspots[], media[] · thermal view drawn from <b>GET /strings/{id}/optimizers</b> when no image is attached</div>
    </div>
    <div class="card sky tilt">
-    <h2>Sky &amp; site <button type="button" class="emiBtn" id="emiBtn" title="Show the weather station on the 3D map">EMI-01 ↗</button><span class="r" id="wxCond">—</span></h2>
+    <h2 id="skyHeading">Sky &amp; site <button type="button" class="emiBtn" id="emiBtn" title="Show the weather station on the 3D map">EMI-01 ↗</button><span class="r" id="wxCond">—</span></h2>
     <div class="sunfig"><svg viewBox="0 0 260 96" id="sun" preserveAspectRatio="xMidYMid meet" aria-hidden="true"></svg></div>
     <div class="envg">
      <div><b class="mono" id="e1">—</b><span>Irradiance W/m²</span></div>
@@ -641,9 +654,9 @@ body{overflow:auto}
    <div class="src"><b>GET /vendor_tickets</b> · SSE ticket.updated, field.visit, isolation.updated · <b>GET /approvals?status=pending</b></div>
   </div>
   <div class="card cases">
-   <h2>Past cases<span class="r">weekly review</span></h2>
+   <h2>Past cases<span class="r" id="caseCount"></span></h2>
    <ul class="cl" id="cases"></ul>
-   <div class="src"><b>GET /incidents?source=historical</b></div>
+   <div class="src"><b>GET /plants/{id}/history-records + GET /incidents (all pages)</b></div>
   </div>
  </div>
 
@@ -655,7 +668,7 @@ body{overflow:auto}
  <div class="agh" id="agHead"></div>
  <div class="agbody" id="agBody"></div>
 </aside>
-<div id="offline" hidden>Cannot reach the platform API. Retrying…</div>
+<div id="offline" hidden>Connection to the farm was lost. Reconnecting…</div>
 <script src="config.js"></script>
 <script src="assets/dashboard.js"></script>
 </body>

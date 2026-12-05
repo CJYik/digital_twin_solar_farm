@@ -271,10 +271,11 @@ def test_root_timeout_fences_child_with_the_original_deadline(tmp_path, monkeypa
     async def proxy(request):
         if "Read-only specialist consultation." in json.loads(request.content)["instructions"]:
             entered.set()
-            await asyncio.sleep(5)
+            await asyncio.sleep(10)
         return consult(1)
 
-    limits = PlatformLimits(root_seconds=0.6, request_seconds=4, inactivity_seconds=4)
+    # Include two cold MCP/SDK sessions on Windows; the root still expires before the child or request deadline.
+    limits = PlatformLimits(root_seconds=3, request_seconds=4, inactivity_seconds=4)
     with TestClient(create_app(tmp_path / "farm.sqlite3", operations_transport=httpx.MockTransport(proxy),
                                platform_limits=limits)) as client:
         receipt = send(client, "root-timeout").json()

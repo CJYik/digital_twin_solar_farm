@@ -4,7 +4,7 @@
 // live devices, and a click goes to the dashboard's details panel. src/shared/mapLink.js is the contract.
 const DASH = new URLSearchParams(location.search).get('view') === 'dash';
 const dashChips = [];
-let mapMode = 'panel';
+let mapMode = 'panel', dashboardHistory = false;
 const HEAT_LOW = new THREE.Color('#e5484d'), HEAT_MID = new THREE.Color('#f5a623'), HEAT_OK = new THREE.Color('#2f6fd6');
 // "Output vs baseline": red at 60% or less of a string's own baseline, amber at 85%, blue at 100%
 function heatColor(r) {
@@ -67,6 +67,10 @@ if (DASH || parent !== window) {
     const m = e.data;
     if (e.origin !== location.origin || e.source !== parent || !m || m.type !== 'vsf:map') return;
     if (Number.isFinite(m.farmTime)) shellFarmTime = m.farmTime;
+    if (DASH && 'historical' in m && dashboardHistory !== !!m.historical) {
+      dashboardHistory = !!m.historical; setDashboardHistory(dashboardHistory); resetScene();
+    }
+    if (DASH && 'snapshot' in m) setDisplaySnapshot(m.snapshot);
     if (m.mode) { mapMode = m.mode === 'heat' ? 'heat' : 'panel'; paintStrings(); }
     if (m.focus === 'all') { cardAgent = null; cardInfo = null; card.classList.remove('open', 'info'); focus = null; homeAnim = { t: 0 }; }
     if (m.focus === 'issue') {
