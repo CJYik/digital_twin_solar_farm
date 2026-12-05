@@ -16,7 +16,7 @@ const icon = (id, attrs = '') => `<svg ${attrs} viewBox="0 0 24 24" fill="none" 
 
 export function menuItems(go, stories) {
   const pages = [
-    {id:'overview', label:'Overview', description:'Explore the 3D farm'},
+    {id:'overview', label:'Overview', description:'Explore the farm site plan'},
     {id:'dashboard', label:'Dashboard', description:'View plant performance'},
     {id:'agents', label:'Agents', description:'Meet the operations team'},
   ];
@@ -178,6 +178,7 @@ export function mountRadialMenu(items, currentId) {
     doc.addEventListener('keydown',e=>{
       if(e.isComposing || e.ctrlKey || e.metaKey || e.altKey || e.target?.isContentEditable || e.target?.closest?.('input,textarea,select,dialog:not(.rm-dialog)')) return;
       const key=e.key.toLowerCase();
+      if(e.key===SHORTCUT && !dialog.open && doc.querySelector('.site-plan:not([hidden])')?.getClientRects().length) return;
       if(e.key===SHORTCUT && !e.shiftKey) {
         e.preventDefault(); e.stopImmediatePropagation();
         if(!e.repeat && !closing){open();held=performance.now();}

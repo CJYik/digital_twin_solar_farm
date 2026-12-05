@@ -6,6 +6,7 @@ import { connectEvents, sseState } from '../shared/sse.js';
 import { clay } from '../shared/avatar.js';
 import { store, startStore, refreshers, invState, stringRatio, STATE_LABEL, fmt, money, AGENT_META, agentKey, N_INV, N_STR, AUX } from '../shared/store.js';
 import { MAP_SRC, caseSelection, equipmentInfo, selectionForPick, selectionLabel } from '../shared/mapLink.js';
+import { mountSitePlan } from '../shared/sitePlan.js';
 import { profileHTML } from './agentCard.js';
 import { hotspotList, hotspotCount } from './droneResult.js';
 import { createChartReplay, observationAt } from './chartReplay.js';
@@ -19,6 +20,10 @@ const svgNS = 'http://www.w3.org/2000/svg';
 const el = (tag, attrs = {}, parent) => { const e = document.createElementNS(svgNS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); if (parent) parent.appendChild(e); return e; };
 
 /* ---------------- shell: back to the farm, data-source toggle, offline banner ---------------- */
+if (window.frameElement?.id === 'tdash') {
+  $('closeDash').setAttribute('aria-label','Back to farm overview');
+  $('closeDash').querySelector('span').textContent = 'Farm overview';
+}
 $('closeDash').addEventListener('click', back);
 addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('agCard').classList.contains('open') && !$('info').classList.contains('open')) back(); });
 let dashOpen = true;
@@ -245,6 +250,12 @@ for (const [type, fmtFn] of Object.entries({
 let map3d = null, mapMode = 'panel';
 function ensureMap() {
   if (map3d) return;
+  $('dashPlan').hidden = true;
+  $('exploreFarm').hidden = true;
+  $('mapTitle').textContent = 'Live 3D plant';
+  document.querySelector('.maptools').hidden = false;
+  document.querySelector('.maplegend').hidden = false;
+  $('hint3d').hidden = !!selected;
   const f = document.createElement('iframe'); f.id = 'mapFrame'; f.title = 'Live 3D plant'; f.src = MAP_SRC;
   $('map').prepend(f);
   const post = (m) => { try { f.contentWindow.postMessage({ type: 'vsf:map', ...m }, location.origin); } catch (e) { /* not loaded yet */ } };
@@ -262,8 +273,14 @@ addEventListener('message', (e) => {
   if (e.data.type === 'vsf:map-ready') map3d.post({ mode: mapMode, select: selected, silent: true });
   if (e.data.type === 'vsf:map-select') selectOnMap(selectionForPick(e.data.info, store.incidents, selected?.incidentId));
 });
+const sitePlan = mountSitePlan($('dashPlan'), selectOnMap);
+$('exploreFarm').onclick = () => {
+  if (window.frameElement?.id === 'tdash') parent.postMessage({type:'vsf:explore'},location.origin);
+  else if (window.frameElement?.parentElement?.id === 'dashView') back();
+  else ensureMap();
+};
 function paintMap() {
-  ensureMap();
+  if (!map3d) sitePlan.update(store.inverters,store.incidents);
   const busy = (store.assets || []).find((a) => a.type === 'drone' && a.status === 'busy');
   $('legendDrone').textContent = busy ? `Drone ${busy.asset_id} in the air` : '';
 }
@@ -274,8 +291,8 @@ document.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('clic
 document.querySelectorAll('[data-focus]').forEach((b) => b.addEventListener('click', () => { if (map3d) map3d.focus(b.dataset.focus); }));
 let selected = null, infoSeq = 0;
 function selectOnMap(info, notify = true) {
-  ensureMap();
-  map3d.post({ select: info, silent: true });
+  sitePlan.select(info);
+  map3d?.post({ select: info, silent: true });
   onSelect(info);
   headerStatus();
   if (notify && parent !== window) parent.postMessage({ type: 'vsf:map-select', info }, location.origin);
@@ -698,7 +715,7 @@ bus.on('store:realtime', () => { paintPower(); headerStatus(); });
 bus.on('store:telemetry', () => { paintBattery(); paintSky(); paintMap(); fillDays(); if (selected) renderInfo(); });
 bus.on('store:forecast', paintForecast);
 bus.on('store:alarms', () => { paintEvents(); headerStatus(); });
-bus.on('store:incidents', () => { loadAnomalies(); paintEvents(); headerStatus(); paintCases(); loadTimelines(); collectDroneTasks(); });
+bus.on('store:incidents', () => { paintMap(); loadAnomalies(); paintEvents(); headerStatus(); paintCases(); loadTimelines(); collectDroneTasks(); });
 bus.on('store:tickets', paintTickets);
 bus.on('store:approvals', paintApprovals);
 bus.on('store:agents', () => { if (openAgent) renderAgentCard(); });
@@ -722,4 +739,4 @@ window.__dash = { store, get map() { return map3d; } };
 
 
 // "EMI-01" in the Sky & site card selects the weather station on the 3D map
-$('emiBtn').addEventListener('click', () => { ensureMap(); map3d.pickType('emi'); $('map').scrollIntoView({ behavior: 'smooth', block: 'center' }); });
+$('emiBtn').addEventListener('click', () => { if (map3d) map3d.pickType('emi'); else selectOnMap(selectionForPick({type:'emi'},store.incidents)); $('map').scrollIntoView({ behavior: 'smooth', block: 'center' }); });

@@ -8,7 +8,7 @@ fs.rmSync('dist', { recursive: true, force: true });
 fs.mkdirSync('dist/assets', { recursive: true });
 const common = { bundle: true, minify: true, format: 'iife', target: 'es2020', sourcemap: true, legalComments: 'none' };
 await build({ ...common, entryPoints: ['src/farm/entry.js'], outfile: 'dist/assets/farm.js' });
-await build({ ...common, entryPoints: ['src/dash/entry.js'], outfile: 'dist/assets/dashboard.js' });
+await build({ ...common, loader:{'.css':'text'}, entryPoints: ['src/dash/entry.js'], outfile: 'dist/assets/dashboard.js' });
 // the team's Command Centre UI (live.html): its own copy of the shared modules, so the dashboard above is not affected
 await build({ ...common, entryPoints: ['src/live/entry.js'], outfile: 'dist/assets/live.js' });
 // one platform event stream per browser origin, shared by every page and iframe

@@ -47,9 +47,12 @@ async function open() {
 afterEach(async () => { for (const b of browsers.splice(0)) await b.close().catch(() => {}); });
 after(async () => { gateway?.closeAllConnections?.(); gateway?.close(); platform?.closeAllConnections?.(); platform?.close(); });
 
-test('live: Overview is the live 3D farm and the scripted story stays out of the way', async () => {
+test('live: Overview opens a site plan and can show the live 3D farm', async () => {
   const page = await open();
   await page.goto(`${base}/helio.html`);
+  await page.locator('[data-equipment=INV-01]').waitFor();
+  assert.equal(await page.locator('#tfarm').count(),0);
+  await page.getByRole('button',{name:'Explore in 3D'}).click();
   const farm = page.locator('iframe#tfarm');
   await farm.waitFor({ state: 'visible', timeout: 20000 });
   assert.equal(await farm.getAttribute('src'), 'index.html');
@@ -80,7 +83,7 @@ async function openDashboard(page) {
 test('live: switching to Dashboard and back reopens the dashboard so it refreshes again', async () => {
   const page = await open();
   await page.goto(`${base}/helio.html`);
-  await page.locator('iframe#tfarm').waitFor({ state: 'visible', timeout: 60000 });
+  await page.locator('[data-equipment=INV-01]').waitFor();
   await page.waitForFunction(() => !document.querySelector('#boot'), null, { timeout: 90000 });
   await openDashboard(page);
   const dash = page.locator('iframe#tdash');
@@ -94,7 +97,7 @@ test('live: switching to Dashboard and back reopens the dashboard so it refreshe
   await frame.evaluate(() => { window.__got = []; addEventListener('message', (e) => window.__got.push(e.data && e.data.type)); });
   // the dashboard's "3D farm" button returns to Helio's Overview
   await frame.evaluate(() => document.querySelector('#closeDash').click());
-  await page.locator('iframe#tfarm').waitFor({ state: 'visible', timeout: 90000 });
+  await page.locator('[data-equipment=INV-01]').waitFor();
   await openDashboard(page);
   await dash.waitFor({ state: 'visible', timeout: 90000 });
   await page.waitForFunction(() => document.querySelector('#tdash').contentWindow.__got.includes('vsf:dashboard-open'), null, { timeout: 90000 });
@@ -121,23 +124,24 @@ test('Helio carries no agents of its own', () => {
   }
 });
 
-// Chrome allows 6 connections per host: Helio showing the dashboard (with the farm inside it) and the Overview farm
-// must hold one event stream between them, not one each
+// After the operator has explored in 3D, the farm and Dashboard share their event stream.
 async function streamsWithDashboardOpen(page) {
   await page.goto(`${base}/helio.html`);
   await page.waitForFunction(() => !document.querySelector('#boot'), null, { timeout: 90000 });
+  await page.getByRole('button',{name:'Explore in 3D'}).click();
+  await page.waitForFunction(() => !!document.querySelector('#tfarm')?.contentWindow.__vsf,null,{timeout:60000});
   await openDashboard(page);
-  await page.waitForFunction(() => { const d = document.querySelector('#tdash'); return d && d.contentDocument && d.contentDocument.querySelector('#mapFrame'); }, null, { timeout: 90000 });
+  await page.waitForFunction(() => { const d = document.querySelector('#tdash'); return d && d.contentDocument && d.contentDocument.querySelector('[data-equipment=INV-01]'); }, null, { timeout: 90000 });
   await page.waitForTimeout(5000);
   return openStreams;
 }
-test('live: Helio, its dashboard and the farm inside it share one event stream', async () => {
+test('live: the shared farm and dashboard open one event stream', async () => {
   const page = await open();
   assert.equal(await streamsWithDashboardOpen(page), 1);
   assert.deepEqual(page.errors, []);
 });
-test('live: without shared workers each page falls back to its own stream', async () => {
+test('live: without shared workers the farm and dashboard use one stream each', async () => {
   const page = await open();
   await page.addInitScript(() => { delete window.SharedWorker; });
-  assert.equal(await streamsWithDashboardOpen(page), 3);
+  assert.equal(await streamsWithDashboardOpen(page), 2);
 });

@@ -1077,11 +1077,12 @@ export function mountAgents() {
     $('agForm').addEventListener('submit', (e) => { e.preventDefault(); send($('agInput').value); });
     $('agInput').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send($('agInput').value); } });
     renderAll(); setAgentContext(activeCase, farmTime);
-    Promise.all([loadChat('group'), loadFeed(), loadIncidents(), ...AGENTS.map((a) => Promise.all([loadChat(a.key), loadRuns(a.key)]))]).then(renderAll);
+    Promise.all(AGENTS.map((a) => Promise.all([loadChat(a.key), loadRuns(a.key)]))).then(renderList);
     select(S.who);
     S.timer = setInterval(refresh, REFRESH_MS);
     if (storyRun) {
       const poll = async () => {
+        if (document.hidden || document.body.dataset.tab !== 'agents') { setTimeout(poll, 2000); return; }
         try {
           await readStory();
           storyDisconnected = false;

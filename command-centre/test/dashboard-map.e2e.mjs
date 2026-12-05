@@ -74,6 +74,9 @@ test('Helio keeps the selected anomaly through Dashboard, Overview, and agent re
       await page.locator(`body[data-tab="${name.toLowerCase()}"]`).waitFor({state:'attached'});
     };
     const overview = page.frameLocator('#tfarm'), dash = page.frameLocator('#tdash');
+    let farmLoads = 0;
+    page.on('request', r => {if(new URL(r.url()).pathname === '/assets/farm.js') farmLoads++;});
+    await page.getByRole('button',{name:'Explore in 3D'}).click();
     await overview.locator('.tag .name').filter({hasText:'Platform Engineer'}).waitFor();
     await overview.locator('.site').filter({hasText:'Battery storage'}).waitFor({state:'attached'});
     await assertLabelsClear(overview, '.site:not(.crew):visible');
@@ -82,8 +85,9 @@ test('Helio keeps the selected anomaly through Dashboard, Overview, and agent re
     await dash.locator('#cases summary').filter({hasText:/INC-0002 · loss 42 kWh/}).waitFor({state:'attached'});
     await dash.locator('#evl li').filter({hasText:'ANO-0001'}).evaluate(el => el.click(), undefined, {timeout:90000});
     await dash.locator('#iName').filter({hasText:targets[0]}).waitFor({state:'attached'});
-    await dash.frameLocator('#mapFrame').locator('#cName').filter({hasText:targets[0]}).waitFor({state:'attached'});
-    await tab('Overview');
+    await dash.locator('[data-equipment=INV-09][aria-pressed=true]').waitFor();
+    assert.equal(await dash.locator('#mapFrame').count(),0);
+    await dash.getByRole('button',{name:'Explore in 3D'}).click();
     await overview.locator('#clock').filter({hasText:/10:25.*INC-0001.*investigating/}).waitFor({state:'attached'});
     await overview.locator('#cName').filter({hasText:targets[0]}).waitFor({state:'attached'});
     await page.getByRole('button', {name:'Open quick menu'}).click();
@@ -111,6 +115,7 @@ test('Helio keeps the selected anomaly through Dashboard, Overview, and agent re
     await overview.locator('#clock').filter({hasText:/10:25.*INC-0001.*resolved/}).waitFor();
     await tab('Agents');
     assert.match(await page.locator('#agCaseContext').textContent(), /10:25.*INC-0001.*resolved/);
+    assert.equal(farmLoads,1);
     assert.deepEqual(errors, []);
   } catch (error) {
     const view = await Promise.all(page.frames().map(f => f.evaluate(() =>
@@ -123,6 +128,7 @@ test('the Live 3D plant is the realistic farm in dashboard mode, with chips, and
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', (e) => errors.push(e.message));
   await page.goto(`${base}/dashboard.html`);
+  await page.getByRole('button',{name:'Explore in 3D'}).click();
   const map = page.locator('#map iframe#mapFrame');
   await map.waitFor({ state: 'attached', timeout: 60000 });
   assert.equal(await map.getAttribute('src'), 'index.html?view=dash');

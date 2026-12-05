@@ -29,8 +29,10 @@ if (testStatus === 0 && (suite === 'all' || suite === 'apps')) {
   for (const app of ['helio', 'command-centre']) {
     testStatus ||= npm(['--prefix', app, 'test']);
   }
-  testStatus ||= npm(['--prefix', 'helio', 'run', 'build']);
+  testStatus ||= npm(['--prefix', 'command-centre', 'run', 'helio']);
+  testStatus ||= npm(['--prefix', 'command-centre', 'run', 'build']);
   testStatus ||= npm(['--prefix', 'helio', 'run', 'test:e2e']);
+  testStatus ||= run(process.execPath, ['--test', 'command-centre/test/view-loading.e2e.mjs']);
 }
 
 const lintStatus = npmRun('lint');

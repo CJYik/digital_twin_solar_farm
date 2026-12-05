@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createRenderQuality, fitPixelRatio, createHoverPicker, renderBudget } from '../src/farm/renderQuality.js';
+import { QUALITY_LEVELS, createRenderQuality, fitPixelRatio, createHoverPicker, renderBudget } from '../src/farm/renderQuality.js';
 
 test('pixel budget bounds large and HiDPI buffers without enlarging a low-DPI viewport', () => {
   for (const [w, h, dpr] of [[3840, 2160, 2], [1920, 1080, 2], [770, 724, 1.25]]) {
@@ -28,6 +28,14 @@ test('NVIDIA receives a sharper rendering budget while integrated GPUs retain a 
   assert.ok(fitPixelRatio(1698, 776, 1.125, 1, fallback) < 1.125);
   const ratio = fitPixelRatio(3840, 2160, 2, 1, high);
   assert.ok(3840 * 2160 * ratio * ratio <= 4000001);
+});
+test('the first farm frame starts lighter on an ordinary GPU and preserves full-detail mode', () => {
+  const initialLevel = renderBudget('Intel UHD Graphics').initialLevel;
+  const quality = createRenderQuality({ initialLevel });
+  assert.equal(QUALITY_LEVELS[quality.level].ao, false);
+  assert.equal(QUALITY_LEVELS[quality.level].grass, 20000);
+  assert.equal(createRenderQuality({initialLevel, locked:true}).level, 0);
+  assert.equal(renderBudget('NVIDIA GeForce').initialLevel, 0);
 });
 test('initial shader compilation does not immediately discard high-resolution quality', () => {
   const q = createRenderQuality();
