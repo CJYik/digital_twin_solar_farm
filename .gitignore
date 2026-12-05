@@ -1,6 +1,5 @@
 .DS_Store
 .scratch/
-.claude/
 .env
 /root.env
 .env.*
