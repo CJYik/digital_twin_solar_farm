@@ -1,13 +1,14 @@
 import CSS from './helio.css';
 import {mountRadialMenu,menuItems} from './radial-menu.js';
-import {api,items} from '../../command-centre/src/shared/api.js';
+import {api,items,CFG} from '../../command-centre/src/shared/api.js';
 import {clock} from '../../command-centre/src/shared/clock.js';
 import {agentKey} from '../../command-centre/src/shared/store.js';
 import {equipmentInfo,equipmentId,caseSelection,selectionForPick,selectionLabel} from '../../command-centre/src/shared/mapLink.js';
-import {installStoryPicker,selectLiveStory,currentStory,RUN_TITLES} from './story-control.js';
+import {installStoryPicker,selectLiveStory,currentStory,RUN_TITLES,storyBase} from './story-control.js';
 import {STORIES,STORY_ORDER} from './story.js';
 
 const $=id=>document.getElementById(id);
+if (storyBase) CFG.apiBase = storyBase + "/api/v1";
 const boot=window.__boot||{step(){},done(){}};
 const requestedView = new URLSearchParams(location.search).get('view');
 const initialView = ['agents','dashboard','overview'].includes(requestedView) ? requestedView : null;

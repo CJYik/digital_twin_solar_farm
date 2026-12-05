@@ -194,13 +194,27 @@ function serveFile(dist, req, res) {
   });
 }
 
-export function createGateway({ backend, agents, demo = 'http://127.0.0.1:8090', token, dist = path.join(HERE, 'dist') }) {
+export function createGateway({ backend, agents, demo = 'http://127.0.0.1:8090', investigation = process.env.HELIO_INVESTIGATION_URL, token, dist = path.join(HERE, 'dist') }) {
   const platform = new URL(backend), solar = new URL(agents), supervisor = new URL(demo);
   return http.createServer((req, res) => {
     const p = req.url.split('?')[0];
     if (crossSiteChange(req)) {
       res.writeHead(403, { 'content-type': 'application/json' });
       return res.end(JSON.stringify({ ok: false, error: { code: 'cross_site', message: 'Changes must come from this gateway\'s own pages.' } }));
+    }
+    if (p.startsWith('/agent/investigation/')) {
+      const target = req.url.slice('/agent/investigation'.length);
+      const route = target.split('?')[0];
+      const allowed = (route === '/demo/state' && req.method === 'GET') ||
+        (route === '/demo/rewind' && req.method === 'POST') ||
+        (route.startsWith('/api/v1/') && req.method === 'GET') ||
+        (route.startsWith('/agent/') && agentTarget(req.method, target));
+      if (!investigation || !allowed) { res.writeHead(404); return res.end(); }
+      const upstream = new URL(investigation);
+      const headers = {host: upstream.host};
+      for (const name of ['accept','content-type','content-length']) if (req.headers[name]) headers[name] = req.headers[name];
+      return forward(req, res, upstream, target, headers,
+        {code:'investigation_unavailable', message:'The investigation farm is unavailable.'});
     }
     if (p === SUPABASE_CALLBACK) {
       if (req.method !== 'GET') { res.writeHead(405); return res.end(); }
