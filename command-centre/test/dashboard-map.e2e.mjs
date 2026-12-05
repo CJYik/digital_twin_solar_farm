@@ -86,7 +86,7 @@ test('Helio keeps the selected anomaly through Dashboard, Overview, and agent re
     await dash.locator('#iName').filter({hasText:targets[0]}).waitFor({state:'attached'});
     await dash.locator('#info.open').waitFor();
     assert.equal(await dash.locator('.site-plan').count(),0);
-    assert.equal(await dash.locator('#mapFrame').count(),0);
+    await dash.frameLocator('#mapFrame').locator('canvas').first().waitFor();
     await dash.locator('#closeDash').click();
     await overview.locator('#clock').filter({hasText:/10:25.*INC-0001.*investigating/}).waitFor({state:'attached'});
     await overview.locator('#cName').filter({hasText:targets[0]}).waitFor({state:'attached'});
@@ -115,7 +115,7 @@ test('Helio keeps the selected anomaly through Dashboard, Overview, and agent re
     await overview.locator('#clock').filter({hasText:/10:25.*INC-0001.*resolved/}).waitFor();
     await tab('Agents');
     assert.match(await page.locator('#agCaseContext').textContent(), /10:25.*INC-0001.*resolved/);
-    assert.equal(farmLoads,1);
+    assert.equal(farmLoads,2, 'one farm for Overview and one for Dashboard across tab switches');
     assert.deepEqual(errors, []);
   } catch (error) {
     const view = await Promise.all(page.frames().map(f => f.evaluate(() =>
@@ -128,7 +128,6 @@ test('the Live 3D plant is the realistic farm in dashboard mode, with chips, and
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', (e) => errors.push(e.message));
   await page.goto(`${base}/dashboard.html`);
-  await page.getByRole('button',{name:'Explore in 3D'}).click();
   const map = page.locator('#map iframe#mapFrame');
   await map.waitFor({ state: 'attached', timeout: 60000 });
   assert.equal(await map.getAttribute('src'), 'index.html?view=dash');

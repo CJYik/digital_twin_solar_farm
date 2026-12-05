@@ -249,14 +249,7 @@ for (const [type, fmtFn] of Object.entries({
 let map3d = null, mapMode = 'panel';
 function ensureMap() {
   if (map3d) return;
-  $('mapCard').hidden = false;
-  $('mapCard').classList.add('with-map');
-  $('exploreFarm').hidden = true;
-  $('mapTitle').textContent = 'Live 3D plant';
-  document.querySelector('.maptools').hidden = false;
-  document.querySelector('.maplegend').hidden = false;
-  $('hint3d').hidden = !!selected;
-  const f = document.createElement('iframe'); f.id = 'mapFrame'; f.title = 'Live 3D plant'; f.src = MAP_SRC;
+  const f = document.createElement('iframe'); f.id = 'mapFrame'; f.title = 'Live 3D plant'; f.loading = 'lazy'; f.src = MAP_SRC;
   $('map').prepend(f);
   const post = (m) => { try { f.contentWindow.postMessage({ type: 'vsf:map', ...m }, location.origin); } catch (e) { /* not loaded yet */ } };
   map3d = {
@@ -274,10 +267,6 @@ addEventListener('message', (e) => {
   if (e.data.type === 'vsf:map-select') selectOnMap(selectionForPick(e.data.info, store.incidents, selected?.incidentId));
   if (e.data.type === 'vsf:drone-frame') droneFrame(e.data);
 });
-if (parent === window) {
-  $('exploreFarm').hidden = false;
-  $('exploreFarm').onclick = ensureMap;
-}
 function paintMap() {
   const busy = (store.assets || []).find((a) => a.type === 'drone' && a.status === 'busy');
   $('legendDrone').textContent = busy ? `Drone ${busy.asset_id} in the air` : '';
@@ -297,9 +286,9 @@ function selectOnMap(info, notify = true) {
 function onSelect(info) {
   infoSeq++;
   selected = info;
-  $('mapCard').hidden = !info && !map3d;
+  $('hint3d').hidden = !!info;
   if (!info) { $('info').classList.remove('open'); $('info').setAttribute('aria-hidden', 'true'); return; }
-  $('info').classList.add('open'); $('info').setAttribute('aria-hidden', 'false'); $('hint3d').hidden = true;
+  $('info').classList.add('open'); $('info').setAttribute('aria-hidden', 'false');
   if (info.type === 'string') { chartInv = info.b + 1; $('cInvBtn').textContent = invId(chartInv); if (cView === 'inv') drawChart(); }
   if (info.type === 'inverter') { chartInv = info.b + 1; $('cInvBtn').textContent = invId(chartInv); if (cView === 'inv') drawChart(); }
   renderInfo();
@@ -775,6 +764,7 @@ drawGauge(0); paintCanvas(null);
 clock.start();
 connectEvents();
 startStore();
+window.addEventListener('load', ensureMap, {once:true});
 loadCases();
 const waitClock = setInterval(() => { if (clock.ready) { clearInterval(waitClock); fillDays(); drawChart(); } }, 300);
 if (parent !== window) parent.postMessage({ type: 'vsf:map-ready' }, location.origin);
