@@ -6,15 +6,15 @@
 <title>Helio · Solar Farm Overview</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#0b120e;font:15px system-ui,sans-serif}
+#offline,#viewStatus{position:fixed;inset:15% auto auto 50%;transform:translateX(-50%);width:min(90%,480px);padding:22px;color:#eaf1ec;background:#19231e;border-radius:12px;z-index:15}
 #scene,#fallback,#markers{position:fixed;inset:0;width:100%;height:100%}
 canvas{display:block;touch-action:none}#scene:empty,#markers{pointer-events:none}[hidden]{display:none!important}
 .pin{position:absolute;left:0;top:0;pointer-events:auto;font-size:12px;cursor:pointer}
 nav{position:fixed;bottom:12px;right:12px;display:flex;gap:4px}
 nav button{font:inherit;cursor:pointer}
 
-/* Loading screen: inline so it paints before the 5 MB app is parsed */
-#boot{position:fixed;inset:0;z-index:100;display:grid;place-items:center;background:radial-gradient(ellipse at 50% 40%,#16241b 0%,#0b120e 62%);color:#eaf1ec;font:15px/1.45 Inter,system-ui,-apple-system,"Segoe UI",sans-serif;transition:opacity .7s ease,visibility 0s .7s}
-#boot.out{opacity:0;visibility:hidden}
+/* Paint the loading status while the application starts. */
+#boot{position:fixed;inset:0;z-index:100;display:grid;place-items:center;background:radial-gradient(ellipse at 50% 40%,#16241b 0%,#0b120e 62%);color:#eaf1ec;font:15px/1.45 Inter,system-ui,-apple-system,"Segoe UI",sans-serif}
 .b-in{display:flex;flex-direction:column;align-items:center;gap:14px;padding:24px;text-align:center;width:min(560px,100%)}
 .b-bar{max-width:420px}
 .b-logo{display:flex;align-items:center;gap:14px}
@@ -30,8 +30,6 @@ nav button{font:inherit;cursor:pointer}
 .b-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 .b-agents span{display:inline-flex;align-items:center;gap:7px;padding:5px 11px 5px 6px;border-radius:999px;border:1px solid rgba(255,255,255,.09);color:#7f9187;font-size:12.5px;transition:color .4s,border-color .4s,background .4s}
 .b-agents span i{width:22px;height:22px;border-radius:7px;display:grid;place-items:center;font:700 10px system-ui;font-style:normal;background:rgba(255,255,255,.08);color:#7f9187;transition:background .4s,color .4s}
-.b-agents span.on{color:#eaf1ec;border-color:color-mix(in srgb,var(--ac) 55%,transparent);background:color-mix(in srgb,var(--ac) 10%,transparent)}
-.b-agents span.on i{background:var(--ac);color:#0b120e}
 .b-note{margin:10px 0 0;font-size:11.5px;color:#5f7067}
 @keyframes bspin{to{transform:rotate(360deg)}}
 @keyframes bglow{0%,100%{opacity:1}50%{opacity:.78}}
@@ -58,27 +56,35 @@ nav button{font:inherit;cursor:pointer}
   </div>
 </div>
 <script>
-// Boot sequence: paint the loading screen first, then start the app (kept as text so it is not parsed before the first paint).
-window.__boot=(function(){
-  var t0=performance.now(),$=function(id){return document.getElementById(id)},ended=false;
-  return {
-    step:function(p,msg){var f=$("bootFill");if(f)f.style.transform="scaleX("+p+")";if(msg)$("bootMsg").textContent=msg;},
-    done:function(){
-      if(ended)return;ended=true;this.step(1,"Ready");
-      var chips=document.querySelectorAll(".b-agents span"),wait=Math.max(0,1600-(performance.now()-t0));
-      chips.forEach(function(c,i){setTimeout(function(){c.classList.add("on")},120+i*220)});
-      setTimeout(function(){var b=$("boot");b.classList.add("out");setTimeout(function(){b.remove()},800)},Math.max(wait,120+chips.length*220+350));
-    }
-  };
-})();
-window.__boot.step(.12,"Loading Helio");
+window.__boot={
+  step(p,msg){
+    document.getElementById("bootFill").style.transform="scaleX("+p+")";
+    document.getElementById("bootMsg").textContent=msg;
+  },
+  done(){document.getElementById("boot")?.remove();}
+};
 </script>
-<script type="text/plain" id="app">/*APP*/</script>
-<script>
-requestAnimationFrame(function(){requestAnimationFrame(function(){setTimeout(function(){
-  window.__boot.step(.3,"Starting Helio");
-  var s=document.createElement("script");s.type="module";s.textContent=document.getElementById("app").textContent;document.body.appendChild(s);
-},30)})});
+<section id="offline" hidden role="alert"><h1>The agents are offline</h1>
+<p>We can’t connect to your farm right now. Live readings and agent updates are temporarily unavailable.</p>
+<p>Please try again when the connection is restored.</p>
+<button type="button" id="retry" class="btn pri">Try again</button></section>
+<main id="planView" hidden></main>
+<button type="button" id="toPlan" hidden>Back to site plan</button>
+<p id="viewStatus" role="alert" hidden>This view could not load. <button type="button" id="retryView">Reload</button></p>
+<script type="module">
+document.getElementById("retry").onclick = () => location.reload();
+if(location.pathname === '/' && ['#hq','#dashboard'].includes(location.hash)){
+  location.replace('index.html'+location.search+location.hash);
+} else if(location.protocol === 'file:'){
+  document.getElementById('offline').hidden=false;
+  window.__boot.done();
+} else {
+  import('./helio-assets/helio.js').catch(()=>{
+    document.getElementById('viewStatus').hidden=false;
+    document.getElementById('retryView').onclick=()=>location.reload();
+    window.__boot.done();
+  });
+}
 </script>
 </body>
 </html>

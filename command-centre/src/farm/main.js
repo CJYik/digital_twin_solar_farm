@@ -332,7 +332,7 @@ let GRASS = null;
       transformed.x += sin(uTime * 1.9 + ip.x * 0.35 + ip.z * 0.22) * 0.035 * hh * (0.6 + gust);
       transformed.z += cos(uTime * 1.5 + ip.x * 0.18 + ip.z * 0.3) * 0.02 * hh;`);
   };
-  const N = 70000;
+  const N = QUALITY_LEVELS[FORCE_HQ ? 0 : RENDER_BUDGET.initialLevel].grass;
   const grass = new THREE.InstancedMesh(bg, grassMat, N);
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), col = new THREE.Color();
   let n = 0;
@@ -1894,7 +1894,7 @@ function sizeTilt() { const w = window.innerWidth * PR, h = window.innerHeight *
 sizeTilt();
 // Adapt again after resizing and during later scene changes, not just the first 150 frames.
 let LOWQ = false, interactionUntil = 0, wasInteracting = false;
-const quality = createRenderQuality({ locked: FORCE_HQ, onChange: applyQuality });
+const quality = createRenderQuality({ locked: FORCE_HQ, initialLevel: RENDER_BUDGET.initialLevel, onChange: applyQuality });
 function applyQuality() {
   const profile = QUALITY_LEVELS[quality.level];
   LOWQ = !FORCE_HQ && quality.level > 0;
@@ -1909,7 +1909,7 @@ function applyQuality() {
     if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
     sun.shadow.needsUpdate = true;
   }
-  if (GRASS) GRASS.count = FORCE_HQ ? 70000 : profile.grass;
+  if (GRASS) GRASS.count = Math.min(profile.grass, GRASS.instanceMatrix.count);
   gtao.enabled = (FORCE_HQ || profile.ao) && performance.now() >= interactionUntil;
 }
 controls.addEventListener('start', () => { interactionUntil = Infinity; gtao.enabled = false; });

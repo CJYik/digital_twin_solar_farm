@@ -18,6 +18,7 @@ before(async () => {
     if (url.pathname.endsWith('/history-records')) data = { hist_incidents: [{
       incident_id: 'HI-1001', opened_at: '2026-10-01T08:00:00+08:00', closed_at: '2026-10-02T15:00:00+08:00',
       title: 'Historical soiling', symptom: 'Low current', diagnosis: 'Dust', resolution: 'Cleaned', cost_rm: 300, status: 'closed',
+      targets: ['INV-09.PV07'],
     }], hist_tasks: [], hist_tickets: [] };
     if (url.pathname === '/api/v1/incidents' && !url.searchParams.get('status')) data = {
       items: Array.from({ length: url.searchParams.get('cursor') ? 1 : 50 }, (_, i) => ({
@@ -59,7 +60,7 @@ async function open(mockClock = false) {
 const width = page => page.locator('#csvg clipPath rect').getAttribute('width').then(Number);
 
 test('daily curves reveal in five seconds, pause/resume/restart locally, without more history requests or clock writes', async () => {
-  const page = await open();
+  const page = await open(true);
   try {
     await page.locator('#dashboardDate').selectOption(String(Date.parse('2026-11-21T00:00:00+08:00')));
     await page.waitForFunction(() => !document.querySelector('#cReplay').disabled);
@@ -70,19 +71,24 @@ test('daily curves reveal in five seconds, pause/resume/restart locally, without
     assert.match(await page.locator('#csrc').innerText(), /GET \/history\/chart/);
     assert.equal(await page.locator('#csrc').isVisible(), true);
     await page.locator('#srcBtn').click();
+    await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
     const loaded = requests.filter(r => r.path === '/api/v1/history/chart').length;
     await button.click(); assert.ok((await width(page)) < full * 0.05);
-    await page.waitForTimeout(1250);
+    await page.clock.runFor(1250);
     const partial = await width(page); assert.ok(partial > full * 0.2 && partial < full * 0.4);
     await button.click(); assert.equal(await button.textContent(), 'Resume');
     assert.equal(Number((await page.locator('#cReplayTime').textContent()).split(':')[1]) % 5, 0);
-    const paused = await width(page); await page.waitForTimeout(500); assert.equal(await width(page), paused);
+    const paused = await width(page); await page.clock.runFor(500); assert.equal(await width(page), paused);
     await page.mouse.move(0, 0);
     await button.click(); assert.equal(await button.textContent(), 'Pause');
     await page.locator('#cRestart').click(); assert.ok((await width(page)) < full * 0.05);
-    const started = Date.now();
-    await page.waitForFunction(() => document.querySelector('#cReplay').textContent === 'Replay', null, { timeout: 6500 });
-    assert.ok(Date.now() - started >= 4700 && Date.now() - started < 6500);
+    const started = await page.evaluate(() => performance.now());
+    await page.clock.runFor(4700);
+    assert.equal(await button.textContent(),'Pause', 'replay must not finish before five seconds');
+    await page.clock.runFor(400);
+    assert.equal(await button.textContent(),'Replay');
+    const elapsed = await page.evaluate(() => performance.now()) - started;
+    assert.ok(elapsed >= 5000 && elapsed < 5200);
     assert.equal(await page.locator('#cReplayTime').textContent(), '24:00');
     assert.ok((await width(page)) > full * 0.99);
     assert.equal(requests.filter(r => r.path === '/api/v1/history/chart').length, loaded);
@@ -156,6 +162,43 @@ test('unified date controls snapshots and all case pages; battery and power repl
     }
     assert.equal(requests.filter(r => r.method !== 'GET').length, 0);
     assert.deepEqual(page.errors, []);
+  } finally { await page.close(); }
+});
+
+test('the selected historical day replays site-plan readings without mounting a 3D scene', async () => {
+  const page = await open(true);
+  try {
+    const day = Date.parse('2026-11-21T00:00:00+08:00');
+    await page.locator('#dashboardDate').selectOption(String(day));
+    await page.waitForFunction(() => !document.querySelector('#dashboardDate').hasAttribute('aria-busy'));
+    assert.equal(await page.locator('#mapFrame').count(),0);
+    assert.equal(await page.locator('#dashPlan [data-equipment="INV-09"]').getAttribute('data-incident'),'false');
+    assert.match(await page.locator('#dashPlan .sp-cases').innerText(), /HI-1001/);
+    await page.locator('#mapReplay').click();
+    await page.clock.runFor(2500);
+    const title = await page.locator('#dashPlan [data-equipment="INV-09"]').getAttribute('title');
+    assert.match(title, /^INV-09 · [\d.]+ kW$/);
+    const reading = Number(title.split(' · ')[1].split(' ')[0]);
+    assert.ok(reading > 99 && reading <= 100, 'the site plan shows the selected day near-noon reading');
+    assert.match(await page.locator('#mapTitle').innerText(), /Farm site plan/);
+    assert.equal(await page.locator('#mapReplayTime').isVisible(),true);
+    assert.equal(await page.locator('#mapFrame').count(),0);
+    assert.equal(requests.filter(r => r.method !== 'GET').length,0);
+    assert.deepEqual(page.errors,[]);
+  } finally { await page.close(); }
+});
+
+test('unavailable history keeps today live readings and available case records', async () => {
+  const page = await browser.newPage({viewport:{width:1440,height:1000}});
+  try {
+    await page.route('**/api/v1/plants/plant-a/realtime', route => route.fulfill({json:{ok:true,data:{ac_power_kw:847}}}));
+    await page.route('**/api/v1/history/chart?**', route => route.fulfill({status:503,json:{ok:false}}));
+    await page.goto(`${base}/dashboard.html`);
+    await page.waitForFunction(() => document.querySelector('#dateStatus').textContent.startsWith('Data unavailable'));
+    assert.equal(await page.locator('#gnum').innerText(),'847');
+    assert.equal(await page.locator('#cases>li').count(),52);
+    assert.equal(await page.locator('#cReplay').isDisabled(),true);
+    assert.equal(await page.locator('#mapFrame').count(),0);
   } finally { await page.close(); }
 });
 

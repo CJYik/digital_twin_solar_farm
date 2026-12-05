@@ -1,28 +1,23 @@
-// Helio: the team's frame around the live views. Overview is the Command Centre's live 3D farm (index.html) and
-// Dashboard its live dashboard (dashboard.html); both show the platform's events and the solar-agents agents at work.
-// Helio has no agents or story of its own: without the platform behind the gateway it says the agents are offline.
 import CSS from './helio.css';
-import evidenceCSS from './story-evidence.css';
 import {mountRadialMenu,menuItems} from './radial-menu.js';
-import {mountAgents,askAgent,setAgentContext,enableStoryChat} from './agents.js';
 import {api,items} from '../../command-centre/src/shared/api.js';
 import {clock} from '../../command-centre/src/shared/clock.js';
 import {agentKey} from '../../command-centre/src/shared/store.js';
 import {equipmentInfo,equipmentId,caseSelection,selectionForPick,selectionLabel} from '../../command-centre/src/shared/mapLink.js';
 import {installStoryPicker,selectLiveStory,currentStory,RUN_TITLES} from './story-control.js';
 import {STORIES,STORY_ORDER} from './story.js';
-import {showStory,leaveStory,playAllStories} from './stories.js';
 
 const $=id=>document.getElementById(id);
 const boot=window.__boot||{step(){},done(){}};
-const S={tab:"overview",story:STORY_ORDER[0],live:false};
+const requestedView = new URLSearchParams(location.search).get('view');
+const initialView = ['agents','dashboard','overview'].includes(requestedView) ? requestedView : null;
+const S={tab:initialView || 'overview',story:STORY_ORDER[0],live:false};
+let storyRequest;
+function readStory() {return storyRequest ??= currentStory();}
+
 const ORIGIN=location.origin==="null"?"*":location.origin;
 
-const css=document.createElement("style");css.textContent=CSS+'\n'+evidenceCSS;document.head.append(css);
-document.body.insertAdjacentHTML("beforeend",`<section id="offline" hidden role="alert"><h1>The agents are offline</h1>
-<p>We can’t connect to your farm right now. Live readings and agent updates are temporarily unavailable.</p>
-<p>Please try again when the connection is restored.</p>
-<button type="button" id="retry" class="btn pri">Try again</button></section>`);
+const css=document.createElement("style");css.textContent=CSS;document.head.append(css);
 const openStoryPicker = installStoryPicker();
 
 /* ---------- live views ---------- */
@@ -40,19 +35,59 @@ function frame(id,src,title,style){
   f.addEventListener("load",()=>{try{const st=f.contentDocument.createElement("style");st.textContent=style;f.contentDocument.head.append(st);bindMenuKeys(f.contentDocument);if(id==="tfarm")syncFarmStory(f)}catch{}});
   document.body.append(f);return f;
 }
-function render(){
+let agents, stories, plan, storyEnabled = false, in3D = false, viewRevision = 0;
+function explore(){
+  in3D = true;
+  S.tab = 'overview';
+  render();
+}
+async function render(){
+  const version = ++viewRevision;
+  const planVisible = S.tab === 'overview' && !in3D;
+  document.body.dataset.dimension = in3D ? '3d' : '2d';
+  $('toPlan').hidden = !(S.live && S.tab === 'overview' && in3D);
+  $('planView').hidden = !S.live || !planVisible;
+  if (!planVisible) plan?.stop();
+  $('viewStatus').hidden = true;
   document.body.dataset.tab=S.tab;
   $("offline").hidden=S.live;
   if(!S.live)return;
-  // Helio's Dashboard tab is the dashboard: hide the farm page's own shortcut to it
-  const farm=frame("tfarm","index.html","Live 3D solar farm","#dashCard,#dashView,body.story #ctrl{display:none!important}");
-  syncFarmStory(farm);
-  if(S.tab==="story")showStory(S.story);else leaveStory();
-  if(S.tab==="agents"){
-    mountAgents();
-    const button=$("storyButton");
-    button.textContent=storyRun ? RUN_TITLES[storyRun.story]+" ▾" : "Choose a story";
-    button.onclick=openStoryPicker;
+  if(S.tab !== 'story') stories?.leaveStory();
+  if((S.tab==="overview" && in3D) || S.tab==="story"){
+    const farm=frame("tfarm","index.html","Live 3D solar farm","#dashCard,#dashView,body.story #ctrl{display:none!important}");
+    syncFarmStory(farm);
+  }
+  try {
+    if(planVisible){
+      const {mountOverview} = await import('./overview.js');
+      if(version !== viewRevision) return;
+      plan ??= mountOverview($('planView'), setSelection, explore);
+      plan.show(selection);
+    }
+    if(S.tab==="story"){
+      stories ??= await import('./stories.js');
+      if(version !== viewRevision) return;
+      stories.showStory(S.story);
+    }
+    if(S.tab==="agents"){
+      const [module, run] = await Promise.all([import('./agents.js'), readStory()]);
+      if(version !== viewRevision) return;
+      agents = module;
+      if(run && !storyEnabled){
+        agents.enableStoryChat(run);
+        storyEnabled=true;
+        $("storyNotice").hidden=true;
+        $("storyHeading").textContent="Start a story · Current: "+RUN_TITLES[run.story];
+      }
+      agents.setAgentContext(selection,clock.nowMs());
+      agents.mountAgents();
+      const button=$("storyButton");
+      button.textContent=run ? RUN_TITLES[run.story]+" ▾" : "Choose a story";
+      button.onclick=openStoryPicker;
+    }
+  } catch {
+    if(version === viewRevision) $('viewStatus').hidden = false;
+    return;
   }
   if(S.tab==="dashboard"){
     const known=!!$("tdash"),f=frame("tdash","dashboard.html","Command Centre dashboard","");
@@ -71,14 +106,15 @@ function setSelection(info) {
   revision++;
   selection = info;
   publish({select:info, silent:true});
-  setAgentContext(info, clock.nowMs());
+  plan?.select(info);
+  agents?.setAgentContext(info, clock.nowMs());
 }
 function tick() {
   const ms = clock.nowMs();
   if (ms == null || Math.floor(ms / 60000) === publishedMinute) return;
   publishedMinute = Math.floor(ms / 60000);
   publish({farmTime:ms});
-  setAgentContext(selection, ms);
+  agents?.setAgentContext(selection, ms);
 }
 async function resolveSelection(info) {
   const seq = revision;
@@ -97,7 +133,7 @@ async function resolveSelection(info) {
     if (seq === revision && next && JSON.stringify(next) !== JSON.stringify(info)) setSelection(next);
   } catch { /* Keep the last confirmed case while the platform reconnects. */ }
 }
-addEventListener("message",e=>{
+addEventListener("message",async e=>{
   if(e.origin!==location.origin||!e.data)return;
   const farm = $('tfarm')?.contentWindow, dash = $('tdash')?.contentWindow;
   if (e.source !== farm && e.source !== dash) return;
@@ -114,8 +150,9 @@ addEventListener("message",e=>{
     setSelection(info); void resolveSelection(info); return;
   }
   if(e.data.type==="vsf:dashboard-close"){go("overview")}
+  if(e.source === dash && e.data.type==="vsf:explore"){explore()}
   // the dashboard's "Ask about this": open the Agents tab on that agent with the question in the box
-  if(e.data.type==="vsf:ask-agent"&&S.live){go("agents");askAgent(agentKey(selection?.assignee) || e.data.agent || 'pe',
+  if(e.data.type==="vsf:ask-agent"&&S.live){await go("agents");if(S.tab !== "agents")return;agents?.askAgent(agentKey(selection?.assignee) || e.data.agent || 'pe',
     e.data.text || 'What is happening with ' + selectionLabel(selection) + '?')}
 });
 document.addEventListener("click",e=>{
@@ -129,16 +166,18 @@ document.addEventListener("click",e=>{
     void resolveSelection(selection); return;
   }
   if (b.dataset.resetStory || b.dataset.chatStory) selectLiveStory(b.dataset.resetStory || b.dataset.chatStory);
-  if (S.live && b.id==="playAllStories") playAllStories(selectStory);
+  if (S.live && b.id==="playAllStories") stories?.playAllStories(selectStory);
 });
-$("retry").addEventListener("click", () => location.reload());
+$('toPlan').onclick = () => {in3D=false;render();};
+$('retryView').onclick = () => location.reload();
 
 function go(tab) {
   if (S.tab === tab) return;
   const leavingStory = S.tab === 'story';
   S.tab = tab;
-  render();
+  const ready = render();
   if (leavingStory) publish({select:selection, silent:true, farmTime:clock.nowMs()});
+  return ready;
 }
 const recordedStories = STORY_ORDER.map((id,index) => ({
   id, label:"Story "+(index+1), description:STORIES[id].title,
@@ -156,14 +195,13 @@ function checkLive(){
   return Promise.race([fetch("/health",{cache:"no-store"}).then(r=>r.ok?r.json():null).catch(()=>null),t]).then(h=>!!(h&&h.playback));
 }
 boot.step(.6,"Connecting to your farm");
-const storyRun=await currentStory();
+if ((!initialView || initialView === 'agents') && await readStory()) S.tab='agents';
 S.live=await checkLive();
 if (S.live) {
   clock.start(); setInterval(tick, 300);
   setInterval(() => resolveSelection(selection), 5000);
 }
-if(storyRun){S.tab="agents";enableStoryChat(storyRun);$("storyNotice").hidden=true;$("storyHeading").textContent="Start a story · Current: "+RUN_TITLES[storyRun.story]}
 document.body.classList.toggle("live",S.live);
 boot.step(.9,S.live?"Waking the agents":"The agents are offline");
-render();
-requestAnimationFrame(()=>requestAnimationFrame(()=>boot.done()));
+await render();
+boot.done();

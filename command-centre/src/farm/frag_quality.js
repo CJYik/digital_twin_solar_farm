@@ -1,6 +1,6 @@
 // Adapt again after resizing and during later scene changes, not just the first 150 frames.
 let LOWQ = false, interactionUntil = 0, wasInteracting = false;
-const quality = createRenderQuality({ locked: FORCE_HQ, onChange: applyQuality });
+const quality = createRenderQuality({ locked: FORCE_HQ, initialLevel: RENDER_BUDGET.initialLevel, onChange: applyQuality });
 function applyQuality() {
   const profile = QUALITY_LEVELS[quality.level];
   LOWQ = !FORCE_HQ && quality.level > 0;
@@ -15,7 +15,7 @@ function applyQuality() {
     if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
     sun.shadow.needsUpdate = true;
   }
-  if (GRASS) GRASS.count = FORCE_HQ ? 70000 : profile.grass;
+  if (GRASS) GRASS.count = Math.min(profile.grass, GRASS.instanceMatrix.count);
   gtao.enabled = (FORCE_HQ || profile.ao) && performance.now() >= interactionUntil;
 }
 controls.addEventListener('start', () => { interactionUntil = Infinity; gtao.enabled = false; });

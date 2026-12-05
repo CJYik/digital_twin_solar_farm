@@ -1,6 +1,6 @@
 # Main and local UI integration — 5 December 2026
 
-The local UI work at `7889a260b89d7f2ab84e38edc5207d988654e8c5` is retained in backup branch `backup/ui-before-main-20261205-7889a26`. The integration branch is `integrate/main-and-local-ui-20261205` and merges main at `a211fca` without rewriting either source branch.
+The local UI work at `7889a260b89d7f2ab84e38edc5207d988654e8c5` is retained in backup branch `backup/ui-before-main-20261205-7889a26`. The integration branch is `integrate/main-and-local-ui-20261205`. It initially merged main at `a211fca`, then integrated main's newer `bfaabeb` (5 December 2026, 14:03:59 UTC+08:00). Neither source branch is rewritten. Backup `backup/integrated-before-main-bfaabeb-20261205` retains `913b6be`, including the completed Dashboard and Windows fixes before the second merge.
 
 Main already contains the five-minute chart, local chart replay and adaptive GPU rendering commits. The merge retains its conversation tabs and history, report rendering, live investigation controls, map selection continuity, label placement, request timeouts and stale-thread response checks. Local user-facing status/error wording, configuration labels and existing technical-audit exceptions are preserved.
 
@@ -10,15 +10,24 @@ Both imports in the agent workspace are needed: report rendering from main and t
 
 New conversation, live-story start, approval and story-reset error displays also use the same helper. Their API requests and business behavior remain intact. Regression checks cover a failed conversation creation followed by a successful retry, preservation of the original transcript, and a failed story reset that leaves the current story visible.
 
-Generated Helio HTML, assembled farm source and dashboard/farm/live bundles were rebuilt from the merged source. Compiled conflict sections were not resolved by selecting one complete side.
+Generated Helio HTML, lazy module chunks, assembled farm source and dashboard/farm/live bundles were rebuilt from the merged source. Compiled conflict sections were not resolved by selecting one complete side.
+
+## Dashboard and on-demand views
+
+The follow-up Dashboard work uses one date selector, complete paginated/history cases, five-minute wall-time refresh and independent card playback. A full day takes five seconds and incomplete days finish proportionally sooner. It preserves the agent workspace, source configuration and technical audit displays from the earlier UI work.
+
+Main's on-demand modules and default 2D site plan remain intact. Both 2D map readings and optional 3D snapshots use the selected date and the map card's local replay. Viewing or replaying history does not start 3D automatically or write the farm clock. Resolved historical cases remain available without being marked as active faults. Missing history does not erase healthy live readings for today, and failed historical reads do not substitute today's readings for the selected historical date.
+
+The map continuity fixture now supplies the incident timestamps required by date filtering and uses the complete incidents query rather than the obsolete historical-only route. Replay animation progress is checked using the browser's controlled clock, including no completion before five seconds, pause/resume, missing-sample gaps and no extra history requests. Cold-load measurements run separately from GPU-intensive tests and retain main's three-second budget under CPU/network throttling.
 
 The GPU browser-test helper now uses Metal on macOS and D3D11 on Windows rather than applying Metal on every OS. Full Playwright Chromium was installed locally for these tests; the software-only shell blocked realistic farm rendering in the restricted execution environment. GPU integration tests pass in the normal native execution environment with isolated service fixtures.
 
 ## Passing checks
 
-- Application checks: 27 Helio unit tests, 89 Command Centre unit/regression tests, six demo-control tests and one platform-patch test.
-- All 44 distinct Helio browser regressions pass: 43 in the application run, plus the newly added conversation-failure/retry case in a targeted run. Both newly added integration regressions also pass together.
-- All ten distinct Command Centre browser regressions pass: two chart replay, two dashboard/map continuity and six live Helio integration checks.
+- Application checks: 27 Helio unit tests, 96 Command Centre unit/regression tests, six demo-control tests and one platform-patch test (130 total).
+- All 44 Helio browser regressions pass in the full application run.
+- All 14 Command Centre browser regressions pass: six chart replay/history checks, two dashboard/map continuity and six live Helio integration checks. Three cold-view checks also pass (61 browser checks total).
+- The full Python suite passes: 279 passed, one explicit paid live-acceptance test skipped.
 - Both frontend builds, conflict-marker checks, root lint and Python typecheck pass.
 
 The browser tests use stand-in services. They do not send agent messages to the user's farm, change its clock, or verify real model/connector connectivity.

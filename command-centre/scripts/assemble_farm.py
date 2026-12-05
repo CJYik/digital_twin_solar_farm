@@ -27,6 +27,8 @@ head = head.replace('Math.min(window.devicePixelRatio, 1.75)',
 head = head.replace("const FORCE_HQ = location.hash === '#hq';", """const FORCE_HQ = location.hash === '#hq';
 const gpuContext = renderer.getContext(), gpuDebug = gpuContext.getExtension('WEBGL_debug_renderer_info');
 const RENDER_BUDGET = renderBudget(gpuDebug ? gpuContext.getParameter(gpuDebug.UNMASKED_RENDERER_WEBGL) : '');""")
+# Only allocate and populate the decorative grass this GPU profile will draw.
+head = head.replace('const N = 70000;', 'const N = QUALITY_LEVELS[FORCE_HQ ? 0 : RENDER_BUDGET.initialLevel].grass;')
 head = head.replace('sun.shadow.mapSize.set(4096, 4096);',
                     'sun.shadow.mapSize.set(FORCE_HQ ? 4096 : RENDER_BUDGET.shadow, FORCE_HQ ? 4096 : RENDER_BUDGET.shadow);')
 head = head.replace("img.src = window.__GRASS_URI || '';", "img.src = window.__GRASS_URI || 'assets/grass1024.jpg';")

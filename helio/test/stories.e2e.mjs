@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {chromium} from 'playwright';
+import {serveHelio} from './serve-helio.mjs';
 
 const HELIO = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'out', 'index.html');
 // the stand-in farm keeps every replay message and answers the ready check, like the real farm page
@@ -31,7 +32,7 @@ before(async () => {
     const u = new URL(req.url, 'http://x');
     const send = (status, body) => { res.writeHead(status, {'content-type': 'application/json'}); res.end(JSON.stringify(body)); };
     const body = () => new Promise((r) => { let b = ''; req.on('data', (c) => { b += c; }); req.on('end', () => r(b ? JSON.parse(b) : null)); });
-    if (u.pathname === '/helio.html') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(fs.readFileSync(HELIO)); }
+    if (serveHelio(u.pathname, res)) return;
     if (u.pathname === '/index.html') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(farmReady ? FARM : '<!doctype html><title>slow farm</title>'); }
     if (u.pathname === '/dashboard.html') { res.writeHead(200, {'content-type': 'text/html'}); return res.end('<!doctype html><title>stub</title>'); }
     if (u.pathname === '/health') return send(200, {ok: true, status: 'ready', playback});

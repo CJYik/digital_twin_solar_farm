@@ -7,6 +7,7 @@ import { connectEvents, sseState } from '../shared/sse.js';
 import { clay } from '../shared/avatar.js';
 import { store as liveStore, startStore, refreshAll, refreshers, invState, stringRatio, STATE_LABEL, fmt, money, AGENT_META, agentKey, N_INV, N_STR, AUX } from '../shared/store.js';
 import { MAP_SRC, caseSelection, equipmentInfo, selectionForPick, selectionLabel } from '../shared/mapLink.js';
+import { mountSitePlan } from '../shared/sitePlan.js';
 import { profileHTML } from './agentCard.js';
 import { hotspotList, hotspotCount } from './droneResult.js';
 import { createChartReplay, observationAt } from './chartReplay.js';
@@ -98,7 +99,7 @@ async function loadDay({ reset = true } = {}) {
         ['current_a', 'voltage_v', 'baseline_ratio'], isoLocal(day), isoLocal(day + DAY - 1)),
     ]);
     if (request !== dayRequest) return;
-    daySeries = normalizeSeries({ series: [...data.series, ...stringData.series] });
+    daySeries = normalizeSeries({ series: [...(data.series || []), ...(stringData.series || [])] });
     daySnapshot = historical() ? { ...telemetryAt(daySeries, Math.min(dayCutoff(), day + DAY - SAMPLE), liveStore.plant), ...eventSnapshot(dayCutoff()) } : null;
     if (reset) resetCardReplays();
     else for (const [key, entry] of cardReplays) if (!entry.controller.active) {
@@ -109,8 +110,8 @@ async function loadDay({ reset = true } = {}) {
     refreshAllViews(); paintCases(); renderClips();
   } catch (e) {
     if (request !== dayRequest) return;
-    daySeries = []; daySnapshot = { ...telemetryAt([], dayCutoff()), ...eventSnapshot(dayCutoff()) }; resetCardReplays();
-    $('dateStatus').textContent = `Data unavailable: ${userMessage(e)}`; refreshAllViews();
+    daySeries = []; daySnapshot = historical() ? { ...telemetryAt([], dayCutoff()), ...eventSnapshot(dayCutoff()) } : null; resetCardReplays();
+    $('dateStatus').textContent = `Data unavailable: ${userMessage(e)}`; refreshAllViews(); paintCases(); renderClips();
   } finally { if (request === dayRequest) { loadingDay = false; $('dashboardDate').removeAttribute('aria-busy'); } }
 }
 
@@ -122,6 +123,10 @@ const svgNS = 'http://www.w3.org/2000/svg';
 const el = (tag, attrs = {}, parent) => { const e = document.createElementNS(svgNS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); if (parent) parent.appendChild(e); return e; };
 
 /* ---------------- shell: back to the farm, data-source toggle, offline banner ---------------- */
+if (window.frameElement?.id === 'tdash') {
+  $('closeDash').setAttribute('aria-label','Back to farm overview');
+  $('closeDash').querySelector('span').textContent = 'Farm overview';
+}
 $('closeDash').addEventListener('click', back);
 addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('agCard').classList.contains('open') && !$('info').classList.contains('open')) back(); });
 let dashOpen = true;
@@ -162,7 +167,7 @@ function headerClock() {
   c.querySelector('span').textContent = `${dayLabel(ms)} · ${hhmm(ms)} · ${!live ? 'offline' : clock.paused ? 'paused' : 'live'}`;
   // countdown to the next 5-minute data point, in real seconds
   const left = Math.max(0, nextRefresh - performance.now()), real = left / 1000;
-  $('cdt').textContent = real > 90 ? `${Math.ceil(real / 60)} min` : `${Math.ceil(real)} s`;
+  $('cdt').textContent = `${Math.ceil(real)} s`;
   $('cd').setAttribute('stroke-dashoffset', String((left / 300000) * 50.3));
 }
 setInterval(headerClock, 500);
@@ -236,16 +241,15 @@ function drawBatteryDay() {
   const svg = $('bsvg'); svg.innerHTML = '';
   const at = cardTime('b'), source = cardReplays.get('b')?.snapshot ? cardReplays.get('b').series : daySeries;
   const pts = (id, metric) => (source.find(s => s.id === id && s.metric === metric)?.points || []).filter(p => p.t <= at);
-  const soc = pts(AUX.ess, 'soc'), pw = pts(AUX.ess, 'power_kw'), gr = pts(AUX.meter, 'active_power_kw');
+  const soc = pts(AUX.ess, 'soc'), gr = pts(AUX.meter, 'active_power_kw');
   const W = svg.clientWidth || 300, H = svg.clientHeight || 210, pad = 40;
   svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
-  const X = (t) => pad + ((t - day) / 86400000) * (W - pad - 26), Yp = (v) => H / 2 - (v / 600) * (H / 2 - 10), Ys = (v) => H - 14 - v * (H - 28), Yg = (v) => H - 14 - Math.max(0, v) / 2400 * (H - 28);
+  const X = (t) => pad + ((t - day) / 86400000) * (W - pad - 26), Ys = (v) => H - 14 - v * (H - 28), Yg = (v) => H - 14 - Math.max(0, v) / 2400 * (H - 28);
   for (let h = 0; h <= 24; h += 6) { el('line', { x1: X(day + h * 3600000), x2: X(day + h * 3600000), y1: 6, y2: H - 14, stroke: 'rgba(255,255,255,.06)' }, svg); el('text', { x: X(day + h * 3600000), y: H - 2, 'font-size': 10, fill: '#6f7a89', 'text-anchor': 'middle' }, svg).textContent = `${String(h).padStart(2, '0')}:00`; }
-  for (const p of pw) if (p.v) el('rect', { x: X(p.t), width: Math.max(1, (W - pad) / 288), y: Math.min(Yp(0), Yp(p.v)), height: Math.abs(Yp(p.v) - Yp(0)), fill: p.v > 0 ? 'rgba(123,224,166,.6)' : 'rgba(240,162,58,.7)' }, svg);
   const line = (pts, Y, color, w = 2) => { let path = '', previous = null; for (const p of pts) { if (p.v == null) { previous = null; continue; } path += `${previous != null && p.t - previous <= SAMPLE ? 'L' : 'M'}${X(p.t).toFixed(1)} ${Y(p.v).toFixed(1)}`; previous = p.t; } if (path) el('path', { d: path, stroke: color, 'stroke-width': w, fill: 'none' }, svg); };
   line(gr, Yg, '#1aa3c4', 1.5); line(soc, Ys, '#7be0a6', 2.2);
   for (const value of [0, 50, 100]) el('text', { x: 2, y: Ys(value / 100) + 4, 'font-size': 10, fill: '#a3adba' }, svg).textContent = `${value}%`;
-  if (![soc, pw, gr].some(points => points.some(p => p.v != null))) el('text', { x: pad + 10, y: 25, 'font-size': 12, fill: '#a3adba' }, svg).textContent = loadingDay ? 'Loading history…' : 'No observations at this time';
+  if (![soc, gr].some(points => points.some(p => p.v != null))) el('text', { x: pad + 10, y: 25, 'font-size': 12, fill: '#a3adba' }, svg).textContent = loadingDay ? 'Loading history…' : 'No observations at this time';
   $('btip').style.opacity = 0;
 }
 
@@ -353,6 +357,12 @@ for (const [type, fmtFn] of Object.entries({
 let map3d = null, mapMode = 'panel';
 function ensureMap() {
   if (map3d) return;
+  $('dashPlan').hidden = true;
+  $('exploreFarm').hidden = true;
+  $('mapTitle').textContent = 'Live 3D plant';
+  document.querySelector('.maptools').hidden = false;
+  document.querySelector('.maplegend').hidden = false;
+  $('hint3d').hidden = !!selected;
   const f = document.createElement('iframe'); f.id = 'mapFrame'; f.title = 'Live 3D plant'; f.src = MAP_SRC;
   $('map').prepend(f);
   const post = (m) => { try { f.contentWindow.postMessage({ type: 'vsf:map', ...m }, location.origin); } catch (e) { /* not loaded yet */ } };
@@ -370,13 +380,20 @@ addEventListener('message', (e) => {
   if (e.data.type === 'vsf:map-ready') { map3d.post({ mode: mapMode, select: selected, silent: true }); paintMap(); }
   if (e.data.type === 'vsf:map-select') selectOnMap(selectionForPick(e.data.info, store.incidents, selected?.incidentId));
 });
+const sitePlan = mountSitePlan($('dashPlan'), selectOnMap);
+$('exploreFarm').onclick = () => {
+  if (window.frameElement?.id === 'tdash') parent.postMessage({type:'vsf:explore'},location.origin);
+  else if (window.frameElement?.parentElement?.id === 'dashView') back();
+  else ensureMap();
+};
 function paintMap() {
-  ensureMap();
   const data = cardStore('map'), replaying = !!cardReplays.get('map')?.snapshot;
+  if (!map3d) sitePlan.update(data.inverters,data.incidents);
   const busy = (data.assets || []).find((a) => a.type === 'drone' && a.status === 'busy');
   $('legendDrone').textContent = busy ? `Drone ${busy.asset_id} in the air` : '';
-  $('mapTitle').textContent = historical() ? '3D plant · historical' : replaying ? '3D plant · replay' : 'Live 3D plant';
-  map3d.post({ farmTime: historical() || replaying ? cardTime('map') : clock.nowMs(), historical: historical() || replaying, snapshot: {
+  const title = map3d ? '3D plant' : 'Farm site plan';
+  $('mapTitle').textContent = historical() ? `${title} · historical` : replaying ? `${title} · replay` : map3d ? 'Live 3D plant' : title;
+  map3d?.post({ farmTime: historical() || replaying ? cardTime('map') : clock.nowMs(), historical: historical() || replaying, snapshot: {
     realtime: data.realtime, inverters: data.inverters, strings: data.strings, emi: data.emi, ess: data.ess, meter: data.meter,
     weather: data.weather, alarms: data.alarms, incidents: data.incidents, hotspots: data.hotspots,
   } });
@@ -388,8 +405,8 @@ document.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('clic
 document.querySelectorAll('[data-focus]').forEach((b) => b.addEventListener('click', () => { if (map3d) map3d.focus(b.dataset.focus); }));
 let selected = null, infoSeq = 0;
 function selectOnMap(info, notify = true) {
-  ensureMap();
-  map3d.post({ select: info, silent: true });
+  sitePlan.select(info);
+  map3d?.post({ select: info, silent: true });
   onSelect(info);
   headerStatus();
   if (notify && parent !== window) parent.postMessage({ type: 'vsf:map-select', info }, location.origin);
@@ -863,7 +880,7 @@ bus.on('store:realtime', () => { paintPower(); headerStatus(); });
 bus.on('store:telemetry', () => { paintBattery(); paintSky(); paintMap(); fillDays(); if (selected) renderInfo(); });
 bus.on('store:forecast', paintForecast);
 bus.on('store:alarms', () => { paintEvents(); headerStatus(); });
-bus.on('store:incidents', () => { loadAnomalies(); paintEvents(); headerStatus(); loadCases(); loadTimelines(); collectDroneTasks(); });
+bus.on('store:incidents', () => { paintMap(); loadAnomalies(); paintEvents(); headerStatus(); loadCases(); loadTimelines(); collectDroneTasks(); });
 bus.on('store:tickets', paintTickets);
 bus.on('store:approvals', paintApprovals);
 bus.on('store:agents', () => { if (openAgent) renderAgentCard(); });
@@ -901,4 +918,4 @@ window.__dash = { store, get map() { return map3d; }, get selectedDay() { return
 
 
 // "EMI-01" in the Sky & site card selects the weather station on the 3D map
-$('emiBtn').addEventListener('click', () => { ensureMap(); map3d.pickType('emi'); $('map').scrollIntoView({ behavior: 'smooth', block: 'center' }); });
+$('emiBtn').addEventListener('click', () => { if (map3d) map3d.pickType('emi'); else selectOnMap(selectionForPick({type:'emi'},store.incidents)); $('map').scrollIntoView({ behavior: 'smooth', block: 'center' }); });
