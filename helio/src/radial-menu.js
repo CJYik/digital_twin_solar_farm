@@ -3,8 +3,6 @@ import {point, sectorAt, sectorPath} from './radial-geometry.js';
 
 export const SHORTCUT = 'Tab';
 export const SOUND_ENABLED = false;
-const POSITION_KEY = 'helio.quickMenu.position';
-const clamp = (v, min, max) => Math.max(min, Math.min(v, max));
 const paths = {
   overview: 'M3 15l4-9h12l2 9H3zm4-5h13M11 6l-2 9m7-9-1 9m-3 0v4m-4 0h8',
   dashboard: 'M3 20h18M6 16v-5m6 5V4m6 12V8',
@@ -24,66 +22,16 @@ export function menuItems(go, stories) {
     ...stories.map(story => ({...story, icon:icon('story')}))];
 }
 
-function floatingButton(button, open) {
-  let side = 'right', height = 0.89, drag, suppressClick = false, timer;
-  try {
-    const saved = JSON.parse(localStorage.getItem(POSITION_KEY));
-    if (saved && ['left','right'].includes(saved.side) && Number.isFinite(saved.height)) {
-      side = saved.side; height = clamp(saved.height, 0, 1);
-    }
-  } catch {}
-  const range = () => Math.max(1, innerHeight - 76);
-  function dock() {
-    button.style.left = (side === 'right' ? Math.max(0,innerWidth-66) : 10)+'px';
-    button.style.top = (10+height*range())+'px';
-  }
-  function wake() {
-    button.classList.remove('idle');
-    clearTimeout(timer); timer=setTimeout(()=>button.classList.add('idle'),3000);
-  }
-  dock(); wake();
-  addEventListener('resize',dock);
-  button.addEventListener('pointerenter',wake);
-  document.addEventListener('pointermove', e=>{
-    if (!button.classList.contains('idle')) return;
-    const r=button.getBoundingClientRect();
-    if (Math.hypot(e.clientX-r.x-28,e.clientY-r.y-28)<85) wake();
-  },{passive:true});
-  button.onpointerdown = e=>{
-    if (!e.isPrimary || e.button!==0) return;
-    wake(); suppressClick=false;
-    drag={x:e.clientX,y:e.clientY,left:button.offsetLeft,top:button.offsetTop};
-    button.setPointerCapture(e.pointerId);
-  };
-  button.onpointermove = e=>{
-    if (!drag || !e.isPrimary) return;
-    const dx=e.clientX-drag.x, dy=e.clientY-drag.y;
-    if (Math.hypot(dx,dy)>5) suppressClick=true;
-    if (suppressClick) {
-      button.style.left=clamp(drag.left+dx,0,innerWidth-56)+'px';
-      button.style.top=clamp(drag.top+dy,10,range()+10)+'px';
-    }
-  };
-  button.onpointerup = e=>{
-    if (!drag || !e.isPrimary) return;
-    if (suppressClick) {
-      side=button.offsetLeft+28<innerWidth/2?'left':'right';
-      height=clamp((button.offsetTop-10)/range(),0,1);
-      try {localStorage.setItem(POSITION_KEY,JSON.stringify({side,height}));} catch {}
-    }
-    drag=null; dock(); wake();
-  };
-  button.onpointercancel=()=>{drag=null; dock();};
-  button.onclick=e=>{if (!suppressClick || !e.detail) open(); suppressClick=false;};
-}
-
 export function mountRadialMenu(items, currentId) {
   const style=document.createElement('style'); style.textContent=css; document.head.append(style);
   const button=document.createElement('button');
   button.className='rm-trigger'; button.type='button'; button.setAttribute('aria-label','Open quick menu');
   button.setAttribute('aria-haspopup','dialog');
   button.title='Quick menu ('+SHORTCUT+')';
-  button.innerHTML=icon('home');
+  button.innerHTML=icon('home')+'<span>Menu</span>';
+  const header=document.createElement('header'); header.className='rm-bar';
+  const currentView=document.createElement('span'); currentView.id='rm-location';
+  header.append(button, currentView);
   const dialog=document.createElement('dialog'); dialog.className='rm-dialog';
   dialog.setAttribute('aria-label','Helio quick menu'); dialog.tabIndex=-1;
   dialog.innerHTML=`<div class="rm-wheel">
@@ -94,7 +42,7 @@ export function mountRadialMenu(items, currentId) {
       </g><circle cx="30" cy="30" r="11" fill="currentColor"/></svg>
       <b>Helio</b>
     </div></div>`;
-  document.body.append(button,dialog);
+  document.body.append(header,dialog);
   const wheel=dialog.firstElementChild, ring=wheel.firstElementChild;
   const n=items.length, step=360/n, half=Math.PI/n;
   const face=sectorPath(98,205,half), lip=sectorPath(196,201,half);
@@ -199,6 +147,6 @@ export function mountRadialMenu(items, currentId) {
   }
   bindKeys(document);
   addEventListener('blur',()=>{if(dialog.open && held!==null)close();});
-  floatingButton(button,open);
+  button.onclick=open;
   return bindKeys;
 }
