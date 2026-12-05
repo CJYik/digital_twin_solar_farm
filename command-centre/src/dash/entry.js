@@ -270,8 +270,9 @@ function ensureMap() {
 }
 addEventListener('message', (e) => {
   if (e.origin !== location.origin || !map3d || e.source !== map3d.frame.contentWindow || !e.data) return;
-  if (e.data.type === 'vsf:map-ready') map3d.post({ mode: mapMode, select: selected, silent: true });
+  if (e.data.type === 'vsf:map-ready') { map3d.post({ mode: mapMode, select: selected, silent: true }); shotAsked.clear(); drawDrone(); } // the map can film now
   if (e.data.type === 'vsf:map-select') selectOnMap(selectionForPick(e.data.info, store.incidents, selected?.incidentId));
+  if (e.data.type === 'vsf:drone-frame') droneFrame(e.data);
 });
 if (parent === window) {
   $('exploreFarm').hidden = false;
@@ -517,6 +518,34 @@ let vMode = 'rgb', vTask = null, vOpts = null;
 $('vRgb').addEventListener('click', () => { vMode = 'rgb'; $('vRgb').setAttribute('aria-pressed', 'true'); $('vIr').setAttribute('aria-pressed', 'false'); drawDrone(); });
 $('vIr').addEventListener('click', () => { vMode = 'ir'; $('vIr').setAttribute('aria-pressed', 'true'); $('vRgb').setAttribute('aria-pressed', 'false'); drawDrone(); });
 const droneTasks = new Map();
+// Frames the map's farm photographs while the drone flies over the strings (the platform returns no imagery)
+const droneFrames = new Map(), shotAsked = new Map();
+const isImg = (u) => typeof u === 'string' && u.startsWith('data:image/');
+const isClip = (c) => Array.isArray(c) && c.length > 0 && c.length <= 200 && c.every(isImg);
+function droneFrame(d) {
+  if (!d.task_id || (d.rgb != null && !isImg(d.rgb)) || (d.ir != null && !isImg(d.ir)) || (d.clip != null && !isClip(d.clip))) return;
+  if (!d.rgb && !d.clip) return;
+  const prev = droneFrames.get(d.task_id) || {};
+  if (prev.final && !d.final && !d.clip) return;
+  droneFrames.set(d.task_id, { ...prev, ...(d.rgb ? { rgb: d.rgb } : {}), ...(d.ir ? { ir: d.ir } : {}),
+    ...(d.clip ? { clip: d.clip.map((u) => { const i = new Image(); i.src = u; return i; }), fps: Math.min(30, Math.max(5, Number(d.fps) || 15)) } : {}),
+    n: d.n || prev.n || 1, final: !!(d.final || prev.final) });
+  if (!droneTasks.has(d.task_id)) {
+    vTask = d.task_id;
+    api.task(d.task_id).then((t) => { if (t) { droneTasks.set(d.task_id, t); renderClips(); } }).catch(() => {});
+  } else if (!vTask || vTask === d.task_id) { vTask = d.task_id; if (d.final) api.task(d.task_id).then((t) => { if (t) droneTasks.set(d.task_id, t); drawDrone(); }).catch(() => drawDrone()); else drawDrone(); }
+}
+// Helio's Overview farm films the pass and broadcasts it; the 3D map here (when explored) films it too
+const droneBc = typeof BroadcastChannel === 'function' ? new BroadcastChannel('vsf-drone') : null;
+if (droneBc) droneBc.onmessage = (e) => { if (e.data && e.data.type === 'vsf:drone-frame') droneFrame(e.data); };
+function askShot(t) { // ask any farm of this origin for the flight's frames (or to photograph a finished one now)
+  const at = shotAsked.get(t.task_id) || 0;
+  if (Date.now() - at < 4000) return;
+  shotAsked.set(t.task_id, Date.now());
+  const msg = { type: 'vsf:drone-shoot', task: { task_id: t.task_id, asset_id: t.asset_id, targets: t.targets, status: t.status, result: t.result } };
+  if (droneBc) droneBc.postMessage(msg);
+  if (map3d) try { map3d.frame.contentWindow.postMessage(msg, location.origin); } catch (e) { /* map not loaded */ }
+}
 async function collectDroneTasks() {
   const ids = new Set();
   for (const t of Object.values(store.tasks)) if (t.type === 'drone_inspection') ids.add(t.task_id);
@@ -534,7 +563,9 @@ function renderClips() {
   $('clips').querySelectorAll('[data-task]').forEach((b) => b.addEventListener('click', () => { vTask = b.dataset.task; vOpts = null; renderClips(); drawDrone(); }));
   drawDrone();
 }
+let clipT = null;
 async function drawDrone() {
+  clearInterval(clipT); clipT = null;
   const t = droneTasks.get(vTask);
   const cv = $('vcv'), vid = $('vvid'), img = $('vimg');
   if (!t) { $('vMeta').textContent = 'no flight yet'; $('vFind').textContent = ''; paintCanvas(null); return; }
@@ -543,6 +574,21 @@ async function drawDrone() {
   $('vFind').textContent = t.status !== 'completed' ? 'In the air…' : `Finding: ${String(r.finding || '—').replace('_', ' ')}${r.coverage != null ? ` · ${Math.round(r.coverage * 100)}% coverage` : ''}${hotspotCount(r) ? ` · ${hotspotCount(r)} hotspot(s)` : ''}`;
   const media = (r.media || []).find((m) => m.url && (vMode === 'ir' ? /ir|therm/i.test(m.kind || m.media_id || '') || m.type === 'image' : true));
   vid.hidden = img.hidden = true; cv.hidden = false;
+  const fr = !media && droneFrames.get(t.task_id);
+  if (fr && fr.clip && vMode !== 'ir') { // the 5-second drone pass, looped
+    img.hidden = false; cv.hidden = true;
+    let f = 0; const step = () => { const i = fr.clip[f++ % fr.clip.length]; if (i.complete) img.src = i.src; };
+    step(); clipT = setInterval(step, 1000 / fr.fps);
+    if (t.status === 'completed' && !fr.final) askShot(t);
+    return;
+  }
+  if (fr && (fr.rgb || fr.ir)) {
+    img.src = vMode === 'ir' && fr.ir ? fr.ir : fr.rgb || fr.ir; img.hidden = false; cv.hidden = true;
+    if (!fr.final) $('vFind').textContent = `In the air… frame ${fr.n}`;
+    if (t.status === 'completed' && !fr.final) askShot(t);
+    return;
+  }
+  if (!media && (t.status === 'completed' || t.status === 'in_progress')) askShot(t); // in flight: the map flies and films it
   if (media) {
     if (media.type === 'video') { vid.src = media.url; vid.hidden = false; cv.hidden = true; vid.play().catch(() => {}); return; }
     img.src = media.url; img.hidden = false; cv.hidden = true; return;
