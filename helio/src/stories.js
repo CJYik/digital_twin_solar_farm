@@ -36,9 +36,9 @@ const PLANS = {
 export const demoSeconds = Math.ceil((STORY_ORDER.reduce((total, id) => total + PLANS[id].at(-1).at, 0)
   + (STORY_ORDER.length - 1) * TRANSITION_MS) / 1000);
 // what the farm page hides while a story is on: its clock bar, agent card, operator panel, hints and event toasts
-const FARM_CSS = 'body.story #farmCamera{left:50%;transform:translateX(-50%)}body.story #ctrl,body.story #speeds,body.story #card,body.story #opPanel,body.story #hint,body.story #toasts,body.story #tip{display:none!important}';
+const FARM_CSS = 'body.story #farmCamera{left:50%;transform:translateX(-50%)}body.story.st-controls-hidden #farmCamera,body.story #ctrl,body.story #speeds,body.story #card,body.story #opPanel,body.story #hint,body.story #toasts,body.story #tip{display:none!important}';
 const S = {mounted: false, id: 'dust', timer: null, ping: null, ready: false, pending: null, playback: null, incidents: [], feed: [], demo: undefined,
-  menu: false, confirm: false, busy: false, chat: window.matchMedia('(min-width: 1001px)').matches};
+  controlsHidden: false, menu: false, confirm: false, busy: false, chat: window.matchMedia('(min-width: 1001px)').matches};
 // the story playing now: its plan, how many steps have been shown, when it started, its chapter and what follows it
 let R = null;
 
@@ -71,6 +71,7 @@ function farmStage(on) {
     if (!doc?.body) return;
     if (!doc.getElementById('helioStory')) { const st = doc.createElement('style'); st.id = 'helioStory'; st.textContent = FARM_CSS; doc.head.append(st); }
     doc.body.classList.toggle('story', on);
+    doc.body.classList.toggle('st-controls-hidden', on && S.controlsHidden);
   } catch { /* not loaded yet */ }
 }
 function pingFarm() {
@@ -144,7 +145,7 @@ function stopReplay({quiet = false} = {}) {
 /** Helio calls this when another tab is opened: a story only plays while it is on screen. */
 export function leaveStory() {
   stopReplay({quiet: true});
-  S.pending = null;
+  S.pending = null; S.controlsHidden = false;
   clearInterval(S.timer); clearInterval(S.ping);
   farmStage(false);
 }
@@ -157,6 +158,8 @@ function dots(story) {
     `<i data-state="${R.done || i < R.chapter ? 'done' : i === R.chapter ? 'now' : 'todo'}" title="${esc(c.title)}"></i>`).join('')}</span>`;
 }
 function bar(story) {
+  const toggle = `<button type="button" class="st-btn" data-k="controls" aria-expanded="${!S.controlsHidden}">${S.controlsHidden ? 'Show controls' : 'Hide controls'}</button>`;
+  if (S.controlsHidden) return `<header class="st-bar st-bar-compact">${toggle}</header>`;
   const shown = shownEvents();
   const time = R?.rec ? (shown.length ? shown.at(-1).time : R.rec.events[0].time) : S.playback?.time;
   const running = !R && S.playback && !S.playback.paused;
@@ -171,7 +174,7 @@ function bar(story) {
   const progress = R ? Math.round((R.sent / R.plan.length) * 100) : 0;
   return `<header class="st-bar"><span class="st-tag">${esc(story.tag)}</span><b class="st-name">${esc(story.title)}</b>
     ${story.steps.length ? `<span class="st-farm" id="stFarm"><span class="st-dot" data-on="${Boolean(R && !R.done) || Boolean(running)}"></span><b>${esc(farmTime(time))}</b><small>${mode}</small></span>` : ''}
-    ${dots(story)}<span class="st-ctl">${ctl}<button type="button" class="st-btn" data-chat-story="${story.id}">Start live investigation</button></span>${R ? `<i class="st-progress" style="--p:${progress}%"></i>` : ''}</header>`;
+    ${dots(story)}<span class="st-ctl">${ctl}<button type="button" class="st-btn" data-chat-story="${story.id}">Start live investigation</button>${toggle}</span>${R ? `<i class="st-progress" style="--p:${progress}%"></i>` : ''}</header>`;
 }
 
 /* ---------- view: the live farm menu ---------- */
@@ -330,6 +333,11 @@ export function mountStories() {
     const k = b.dataset.k;
     if (k === 'play') playReplay();
     else if (k === 'stop') stopReplay();
+    else if (k === 'controls') {
+      S.controlsHidden = !S.controlsHidden;
+      S.menu = false; S.confirm = false;
+      farmStage(true); render();
+    }
     else if (k === 'chat') { S.chat = !S.chat; render(); }
     else if (k === 'menu') { S.menu = !S.menu; S.confirm = false; render(); }
     else if (k === 'play4' || k === 'play30' || k === 'pause') {

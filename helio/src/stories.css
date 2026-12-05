@@ -27,6 +27,9 @@ body.live[data-tab=story] #story{display:block}
 /* the bar: one slim line at the top, centred over the farm */
 .st-bar{position:absolute;top:14px;left:calc(var(--side) + 60px);right:16px;margin:0 auto;width:max-content;max-width:calc(100% - var(--side) - 76px);
   display:flex;align-items:center;gap:12px;padding:7px 8px 7px 14px;border-radius:16px;overflow:hidden;transition:left .26s var(--ease)}
+.st-bar{flex-wrap:wrap;justify-content:center}
+.st-bar-compact{padding:0}
+.st-bar-compact .st-btn{background:transparent;border:0}
 .st-name{font-size:15px;font-weight:650;white-space:nowrap}
 .st-farm{display:flex;align-items:center;gap:7px;padding:4px 10px;border-radius:10px;background:rgba(255,255,255,.06);white-space:nowrap}
 .st-farm b{font-variant-numeric:tabular-nums;font-weight:600}.st-farm small{color:rgba(238,241,244,.6)}

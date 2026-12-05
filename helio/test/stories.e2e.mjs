@@ -12,7 +12,7 @@ import {serveHelio} from './serve-helio.mjs';
 
 const HELIO = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'out', 'index.html');
 // the stand-in farm keeps every replay message and answers the ready check, like the real farm page
-const FARM = `<!doctype html><title>farm</title><body><div id="ctrl">clock</div><div id="card">card</div><script>
+const FARM = `<!doctype html><title>farm</title><body><div id="ctrl">clock</div><div id="farmCamera">Farm view</div><div id="card">card</div><script>
 window.got=[];addEventListener("message",(e)=>{const m=e.data;if(!m||m.type!=="vsf:replay")return;window.got.push(m);
 if(m.action==="hello")parent.postMessage({type:"vsf:replay-ready"},location.origin)});</script></body>`;
 
@@ -97,7 +97,13 @@ test('playing the story tells it in six captions over the farm and ends on the r
   await play(page).click();
   const caption = page.locator('#stCaption');
   await caption.getByText('Six panel strings are losing power').waitFor();
+  await page.getByRole('button',{name:'Hide controls',exact:true}).click();
+  await page.locator('#tfarm').contentFrame().locator('#farmCamera').waitFor({state:'hidden'});
+  assert.equal(await page.locator('.st-name').isVisible(),false);
   await page.locator('#stEnd').waitFor({timeout: 15000});
+  await page.getByRole('button',{name:'Show controls',exact:true}).click();
+  await page.frameLocator('#tfarm').locator('#farmCamera').waitFor({state:'visible'});
+  assert.equal(await page.locator('.st-name').isVisible(),true);
   const end = await page.locator('#stEnd').innerText();
   for (const fact of ['50 min', 'RM300', 'RM384', 'people sent on site']) assert.match(end, new RegExp(fact));
   assert.deepEqual(await page.locator('#stDots i').evaluateAll((els) => els.map((e) => e.dataset.state)), ['done', 'done', 'done', 'done', 'done', 'done']);

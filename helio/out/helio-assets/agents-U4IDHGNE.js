@@ -1,4 +1,4 @@
-import{d as Ve,e as q,j as Au,k as Fu}from"./chunk-SKKUV3QU.js";import{a as G,b as Xt,c as Qt,d as $u}from"./chunk-47MPGKZF.js";import{a as Ue,g as Jt}from"./chunk-R2DNM6ET.js";var Yt=`/* Helio \xB7 Agents tab. Teammate theme: glass panels over a dusk farm, agent colours mgr purple, pe teal, ops orange. */
+import{d as Ve,e as q,j as Au,k as Fu}from"./chunk-6V35TFAR.js";import{a as G,b as Xt,c as Qt,d as $u}from"./chunk-47MPGKZF.js";import{a as Ue,g as Jt}from"./chunk-R2DNM6ET.js";var Yt=`/* Helio \xB7 Agents tab. Teammate theme: glass panels over a dusk farm, agent colours mgr purple, pe teal, ops orange. */
 #agents{position:fixed;inset:0;z-index:5;display:none;grid-template-columns:300px minmax(0,1fr) 340px;color:#eef1f4;
   font:14px/1.5 Inter,system-ui,-apple-system,"Segoe UI",sans-serif;
   background:linear-gradient(180deg,#46566e 0%,#7d6a5a 40%,#3a4a2c 72%,#1d2616 100%)}
