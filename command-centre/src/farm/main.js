@@ -1,3 +1,4 @@
+import { fitPixelRatio, renderBudget, createRenderQuality, QUALITY_LEVELS, createHoverPicker } from './renderQuality.js';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
@@ -34,13 +35,15 @@ const rnd = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147
 const host = $('scene');
 let renderer;
 try {
-  renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer = new THREE.WebGLRenderer({ antialias: location.hash === '#hq', powerPreference: 'high-performance' });
 } catch (e) {
   $('nogl').hidden = false;
   throw e;
 }
 const FORCE_HQ = location.hash === '#hq';
-let PR = Math.min(window.devicePixelRatio, 1.75);
+const gpuContext = renderer.getContext(), gpuDebug = gpuContext.getExtension('WEBGL_debug_renderer_info');
+const RENDER_BUDGET = renderBudget(gpuDebug ? gpuContext.getParameter(gpuDebug.UNMASKED_RENDERER_WEBGL) : '');
+let PR = FORCE_HQ ? Math.min(window.devicePixelRatio, 1.75) : fitPixelRatio(innerWidth, innerHeight, devicePixelRatio, 1, RENDER_BUDGET);
 renderer.setPixelRatio(PR);
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
@@ -88,7 +91,7 @@ scene.add(new THREE.HemisphereLight(0xb9cfe6, 0x5b5636, 0.55));
 const sun = new THREE.DirectionalLight(0xffc48a, 3.8);
 sun.position.copy(SUN_DIR).multiplyScalar(160);
 sun.castShadow = true;
-sun.shadow.mapSize.set(4096, 4096);
+sun.shadow.mapSize.set(FORCE_HQ ? 4096 : RENDER_BUDGET.shadow, FORCE_HQ ? 4096 : RENDER_BUDGET.shadow);
 Object.assign(sun.shadow.camera, { left: -105, right: 105, top: 95, bottom: -95, near: 10, far: 400 });
 sun.shadow.radius = 3;
 sun.shadow.bias = -0.0004;
@@ -1689,8 +1692,7 @@ canvas.addEventListener('pointerup', (e) => {
   else if (p.string) openInfo({ kind: 'string', id: p.string });
 });
 const tipEl = $('tip');
-canvas.addEventListener('pointermove', (e) => {
-  const p = pick(e);
+function showHover(p, e) {
   hoverId = p && p.agent ? p.agent.id : null;
   canvas.style.cursor = p ? 'pointer' : '';
   if (p && p.string) {
@@ -1706,9 +1708,17 @@ canvas.addEventListener('pointermove', (e) => {
     tipEl.innerHTML = `<b>EMI-01 · weather station</b><br>${fmt(em.irradiance_w_m2, 0)} W/m² · ${fmt(em.ambient_temp_c, 1)} °C · wind ${fmt(em.wind_speed_m_s, 1)} m/s`;
     tipEl.style.transform = `translate(${e.clientX + 14}px, ${e.clientY + 14}px)`; tipEl.hidden = false;
   } else tipEl.hidden = true;
+}
+const hoverPicker = createHoverPicker({
+  pick: e => { const start = performance.now(); const hit = pick(e); frameProbe.pick(performance.now() - start); return hit; },
+  show: showHover,
+  hide: () => { tipEl.hidden = true; hoverId = null; canvas.style.cursor = ''; },
 });
-canvas.addEventListener('pointerleave', () => { tipEl.hidden = true; });
-controls.addEventListener('start', () => { homeAnim = null; intro = null; });
+canvas.addEventListener('pointermove', e => hoverPicker.move(e));
+canvas.addEventListener('pointerleave', () => hoverPicker.leave());
+canvas.addEventListener('pointercancel', () => hoverPicker.end());
+controls.addEventListener('start', () => { homeAnim = null; intro = null; hoverPicker.start(); });
+controls.addEventListener('end', () => hoverPicker.end());
 
 /* ---------------- camera focus ---------------- */
 let focus = null, homeAnim = null, viewOff = 0;
@@ -1754,7 +1764,7 @@ function updateCamera(rdt) {
 }
 
 /* ---------------- post-processing ---------------- */
-const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 }));
+const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: FORCE_HQ ? 4 : RENDER_BUDGET.samples }));
 composer.setPixelRatio(PR);
 composer.setSize(window.innerWidth, window.innerHeight);
 composer.addPass(new RenderPass(scene, camera));
@@ -1794,18 +1804,38 @@ const vignette = new ShaderPass({
 composer.addPass(vignette);
 function sizeTilt() { const w = window.innerWidth * PR, h = window.innerHeight * PR; tiltH.uniforms.dir.value.set(1 / w, 0); tiltV.uniforms.dir.value.set(0, 1 / h); }
 sizeTilt();
-let perfFrames = 0, perfT = 0, perfDone = FORCE_HQ, LOWQ = false;
-function adaptQuality(rdt) {
-  if (perfDone) return;
-  perfFrames++;
-  if (perfFrames > 30) perfT += rdt;
-  if (perfFrames === 150) {
-    perfDone = true;
-    const avg = perfT / 120;
-    if (avg > 0.03) { gtao.enabled = false; LOWQ = true; if (GRASS) GRASS.count = 20000; }
-    if (avg > 0.045) { bloom.enabled = false; PR = 1; renderer.setPixelRatio(1); composer.setPixelRatio(1); composer.setSize(window.innerWidth, window.innerHeight); sizeTilt(); }
+// Adapt again after resizing and during later scene changes, not just the first 150 frames.
+let LOWQ = false, interactionUntil = 0, wasInteracting = false;
+const quality = createRenderQuality({ locked: FORCE_HQ, onChange: applyQuality });
+function applyQuality() {
+  const profile = QUALITY_LEVELS[quality.level];
+  LOWQ = !FORCE_HQ && quality.level > 0;
+  const ratio = FORCE_HQ ? Math.min(devicePixelRatio, 1.75)
+    : fitPixelRatio(innerWidth, innerHeight, devicePixelRatio, profile.scale, RENDER_BUDGET);
+  if (Math.abs(PR - ratio) > .01) {
+    PR = ratio; renderer.setPixelRatio(PR); composer.setPixelRatio(PR); sizeTilt();
   }
+  const shadowSize = FORCE_HQ ? 4096 : quality.level === 0 ? RENDER_BUDGET.shadow : profile.shadow;
+  if (sun.shadow.mapSize.x !== shadowSize) {
+    sun.shadow.mapSize.set(shadowSize, shadowSize);
+    if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
+    sun.shadow.needsUpdate = true;
+  }
+  if (GRASS) GRASS.count = FORCE_HQ ? 70000 : profile.grass;
+  gtao.enabled = (FORCE_HQ || profile.ao) && performance.now() >= interactionUntil;
 }
+controls.addEventListener('start', () => { interactionUntil = Infinity; gtao.enabled = false; });
+controls.addEventListener('end', () => { interactionUntil = performance.now() + 350; });
+// A story's capture-phase click handler can consume pointerup before OrbitControls sees it.
+for (const type of ['pointerup', 'pointercancel']) canvas.addEventListener(type, () => {
+  interactionUntil = performance.now() + 350; hoverPicker.end();
+}, true);
+function adaptQuality(rdt) {
+  quality.sample(rdt);
+  const interacting = performance.now() < interactionUntil;
+  if (interacting !== wasInteracting) { wasInteracting = interacting; applyQuality(); }
+}
+applyQuality();
 
 /* ---------------- per-frame ---------------- */
 const tmp = new V3();
@@ -1901,11 +1931,19 @@ function declutter() {
 }
 
 import { isFrameVisible } from '../shared/visibility.js';
+import { createFrameProbe } from './frameProbe.js';
 import { mountInv09 } from './inv09-story.js';
 const caseMode = window.__INV09_STANDALONE === true || new URLSearchParams(location.search).get('case') === 'inv09';
 let advanceCase = null;
 let lastClock = '', lastKw = '';
 let lastNow = performance.now();
+const frameProbe = createFrameProbe(new URLSearchParams(location.search).has('perf'), () => {
+  const gl = renderer.getContext(), debug = gl.getExtension('WEBGL_debug_renderer_info');
+  return { gpu: debug ? gl.getParameter(debug.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER),
+    viewport: [innerWidth, innerHeight], dpr: devicePixelRatio, pixelRatio: renderer.getPixelRatio(),
+    canvas: [canvas.width, canvas.height], ao: gtao.enabled, grass: GRASS?.count,
+    shadow: sun.shadow.mapSize.x, dragging: performance.now() < interactionUntil, quality: quality.level };
+});
 function frame() {
   const now = performance.now(); const rdt = Math.min((now - lastNow) / 1000, 0.2); lastNow = now;
   // Suspend animation and DOM work in hidden, including nested, frames.
@@ -1932,13 +1970,14 @@ function frame() {
   if (advanceCase) advanceCase(rdt); else updateCamera(rdt);
   controls.update();
   vignette.uniforms.uTime.value = realT;
-  bokeh.enabled = !!cardAgent && !LOWQ;
+  bokeh.enabled = !!cardAgent && !LOWQ && performance.now() >= interactionUntil;
   if (bokeh.enabled) bokeh.uniforms.focus.value = camera.position.distanceTo(tmp.copy(cardAgent.root.position).setY(1.4));
   const tiltWant = cardAgent || cardInfo ? 0.7 : 1.7;
   tiltH.uniforms.amount.value += (tiltWant - tiltH.uniforms.amount.value) * 0.05;
   tiltV.uniforms.amount.value = tiltH.uniforms.amount.value;
-  if (window.__raw) renderer.render(scene, camera); else composer.render(rdt);
   adaptQuality(rdt);
+  if (window.__raw) renderer.render(scene, camera); else composer.render(rdt);
+  frameProbe.frame(now);
 
   for (const a of agents) place(a.tagEl, tmp.copy(a.root.position).add(new V3(0, 3.3, 0)));
   declutter();
@@ -1963,6 +2002,7 @@ window.addEventListener('resize', () => {
   renderer.setSize(window.innerWidth, window.innerHeight);
   composer.setSize(window.innerWidth, window.innerHeight);
   bloom.setSize(window.innerWidth, window.innerHeight);
+  applyQuality();
   sizeTilt();
 });
 

@@ -1,9 +1,17 @@
 import { isFrameVisible } from '../shared/visibility.js';
+import { createFrameProbe } from './frameProbe.js';
 import { mountInv09 } from './inv09-story.js';
 const caseMode = window.__INV09_STANDALONE === true || new URLSearchParams(location.search).get('case') === 'inv09';
 let advanceCase = null;
 let lastClock = '', lastKw = '';
 let lastNow = performance.now();
+const frameProbe = createFrameProbe(new URLSearchParams(location.search).has('perf'), () => {
+  const gl = renderer.getContext(), debug = gl.getExtension('WEBGL_debug_renderer_info');
+  return { gpu: debug ? gl.getParameter(debug.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER),
+    viewport: [innerWidth, innerHeight], dpr: devicePixelRatio, pixelRatio: renderer.getPixelRatio(),
+    canvas: [canvas.width, canvas.height], ao: gtao.enabled, grass: GRASS?.count,
+    shadow: sun.shadow.mapSize.x, dragging: performance.now() < interactionUntil, quality: quality.level };
+});
 function frame() {
   const now = performance.now(); const rdt = Math.min((now - lastNow) / 1000, 0.2); lastNow = now;
   // Suspend animation and DOM work in hidden, including nested, frames.
@@ -30,13 +38,14 @@ function frame() {
   if (advanceCase) advanceCase(rdt); else updateCamera(rdt);
   controls.update();
   vignette.uniforms.uTime.value = realT;
-  bokeh.enabled = !!cardAgent && !LOWQ;
+  bokeh.enabled = !!cardAgent && !LOWQ && performance.now() >= interactionUntil;
   if (bokeh.enabled) bokeh.uniforms.focus.value = camera.position.distanceTo(tmp.copy(cardAgent.root.position).setY(1.4));
   const tiltWant = cardAgent || cardInfo ? 0.7 : 1.7;
   tiltH.uniforms.amount.value += (tiltWant - tiltH.uniforms.amount.value) * 0.05;
   tiltV.uniforms.amount.value = tiltH.uniforms.amount.value;
-  if (window.__raw) renderer.render(scene, camera); else composer.render(rdt);
   adaptQuality(rdt);
+  if (window.__raw) renderer.render(scene, camera); else composer.render(rdt);
+  frameProbe.frame(now);
 
   for (const a of agents) place(a.tagEl, tmp.copy(a.root.position).add(new V3(0, 3.3, 0)));
   declutter();
@@ -61,6 +70,7 @@ window.addEventListener('resize', () => {
   renderer.setSize(window.innerWidth, window.innerHeight);
   composer.setSize(window.innerWidth, window.innerHeight);
   bloom.setSize(window.innerWidth, window.innerHeight);
+  applyQuality();
   sizeTilt();
 });
 

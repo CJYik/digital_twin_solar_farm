@@ -38,6 +38,8 @@ Daily dashboard curves use the operator-only `/api/v1/history/chart` route: comp
 
 The daily Plant and inverter charts have a **Replay** control: reveal the selected day's five-minute observations from 00:00 to the last available sample in about ten seconds. Pause, resume and restart affect only the chart; the farm clock and agents keep their existing state. Changing the date or view resets playback. The 14-day energy view does not use daily replay.
 
+The 3D farm requests a high-performance GPU, uses a sharper NVIDIA rendering budget, and continuously adapts decorative effects to frame time. Hover picking is suspended while dragging. See [browser GPU and rendering verification](docs/evidence/browser-rendering.md) for measurements and the optional local performance probe.
+
 ### Platform data and credentials
 
 The demo uses the platform's out-v3 dataset. Download and unpack it, then create the platform's role tokens, as described in [section 1 of the demo runbook](docs/vsf-demo.md#1-install-the-platform-and-its-data). `python -m vsf_platform init` writes `var/credentials.json` with one token each for `pe`, `ops`, `mgr` and `human`.

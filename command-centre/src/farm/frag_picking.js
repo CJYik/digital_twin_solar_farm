@@ -30,8 +30,7 @@ canvas.addEventListener('pointerup', (e) => {
   else if (p.string) openInfo({ kind: 'string', id: p.string });
 });
 const tipEl = $('tip');
-canvas.addEventListener('pointermove', (e) => {
-  const p = pick(e);
+function showHover(p, e) {
   hoverId = p && p.agent ? p.agent.id : null;
   canvas.style.cursor = p ? 'pointer' : '';
   if (p && p.string) {
@@ -47,6 +46,14 @@ canvas.addEventListener('pointermove', (e) => {
     tipEl.innerHTML = `<b>EMI-01 · weather station</b><br>${fmt(em.irradiance_w_m2, 0)} W/m² · ${fmt(em.ambient_temp_c, 1)} °C · wind ${fmt(em.wind_speed_m_s, 1)} m/s`;
     tipEl.style.transform = `translate(${e.clientX + 14}px, ${e.clientY + 14}px)`; tipEl.hidden = false;
   } else tipEl.hidden = true;
+}
+const hoverPicker = createHoverPicker({
+  pick: e => { const start = performance.now(); const hit = pick(e); frameProbe.pick(performance.now() - start); return hit; },
+  show: showHover,
+  hide: () => { tipEl.hidden = true; hoverId = null; canvas.style.cursor = ''; },
 });
-canvas.addEventListener('pointerleave', () => { tipEl.hidden = true; });
-controls.addEventListener('start', () => { homeAnim = null; intro = null; });
+canvas.addEventListener('pointermove', e => hoverPicker.move(e));
+canvas.addEventListener('pointerleave', () => hoverPicker.leave());
+canvas.addEventListener('pointercancel', () => hoverPicker.end());
+controls.addEventListener('start', () => { homeAnim = null; intro = null; hoverPicker.start(); });
+controls.addEventListener('end', () => hoverPicker.end());
