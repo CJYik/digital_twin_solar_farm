@@ -160,7 +160,10 @@ function crossSiteChange(req) {
 function serveFile(dist, req, res) {
   let p;
   try { p = decodeURIComponent(new URL(req.url, 'http://x').pathname); } catch { res.writeHead(400); return res.end(); }
-  if (p === '/') p = '/index.html';
+  if (p === '/') {
+    const query = new URL(req.url,'http://local').searchParams;
+    p = query.has('case') || query.has('perf') || query.get('view') === 'dash' ? '/index.html' : '/helio.html';
+  }
   const file = path.normalize(path.join(dist, p));
   if (!file.startsWith(dist + path.sep)) { res.writeHead(403); return res.end(); }
   fs.stat(file, (err, st) => {

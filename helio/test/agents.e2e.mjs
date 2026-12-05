@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {chromium} from 'playwright';
+import {serveHelio} from './serve-helio.mjs';
 
 const HELIO = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'out', 'index.html');
 const turn = (id, text, reply) => ({
@@ -35,7 +36,7 @@ before(async () => {
   server = http.createServer((req, res) => {
     const u = new URL(req.url, 'http://x');
     const send = (status, body) => { res.writeHead(status, {'content-type': 'application/json'}); res.end(JSON.stringify(body)); };
-    if (u.pathname === '/helio.html') { res.writeHead(200, {'content-type': 'text/html'}); return res.end(fs.readFileSync(HELIO)); }
+    if (serveHelio(u.pathname, res)) return;
     if (u.pathname === '/index.html' || u.pathname === '/dashboard.html') { res.writeHead(200, {'content-type': 'text/html'}); return res.end('<!doctype html><title>stub</title>'); }
     if (u.pathname === '/health') return send(200, {ok: true, playback: {paused: true, speed: 1}});
     const cm = /^\/agent\/connectors(?:\/([^/]+)(?:\/(test))?)?$/.exec(u.pathname);
@@ -674,6 +675,12 @@ test('opening a saved story with an autonomous agent reply gets past Waking the 
     await page.goto(base+'/helio.html');
     await page.locator('#boot').waitFor({state:'detached',timeout:5500});
     await page.locator('#agLog [data-kind=reply]').getByText('The six strings have recovered.',{exact:true}).waitFor();
+    assert.equal(await page.locator('#tfarm').count(),0);
+    await page.getByRole('button', {name:'Open quick menu'}).click();
+    await page.getByRole('button', {name:'Overview', exact:true}).locator('text').first().click();
+    await page.getByRole('button', {name:'Explore in 3D'}).click();
+    await page.frameLocator('#tfarm').locator('body').waitFor({state:'attached'});
+    assert.equal(await page.locator('#tfarm').getAttribute('src'),'index.html');
     assert.deepEqual(errors,[]);
   } finally { await page.close(); }
 });

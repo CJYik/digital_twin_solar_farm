@@ -1,8 +1,8 @@
 // Limit fill rate on large/HiDPI windows, then adapt continuously to sustained frame time.
-const DEFAULT_BUDGET = { pixels: 1500000, maxDpr: 1.5, minDpr: 0, minScale: 0, shadow: 2048, samples: 2 };
+const DEFAULT_BUDGET = { initialLevel: 1, pixels: 1500000, maxDpr: 1.5, minDpr: 0, minScale: 0, shadow: 2048, samples: 2 };
 export function renderBudget(gpu = '') {
   return /NVIDIA|GeForce/i.test(gpu)
-    ? { pixels: 4000000, maxDpr: 2, minDpr: 1.5, minScale: .8, shadow: 4096, samples: 2 }
+    ? { initialLevel: 0, pixels: 4000000, maxDpr: 2, minDpr: 1.5, minScale: .8, shadow: 4096, samples: 2 }
     : DEFAULT_BUDGET;
 }
 export function fitPixelRatio(width, height, dpr, scale = 1, budget = DEFAULT_BUDGET) {
@@ -15,8 +15,8 @@ export const QUALITY_LEVELS = [
   { scale: .8, ao: false, grass: 10000, shadow: 1024 },
   { scale: .6, ao: false, grass: 5000, shadow: 512 },
 ];
-export function createRenderQuality({ locked = false, onChange = () => {}, warmupFrames = 30 } = {}) {
-  let level = 0, elapsed = 0, frames = 0, slow = 0, fast = 0, cooldown = 0, warmup = warmupFrames;
+export function createRenderQuality({ locked = false, initialLevel = 0, onChange = () => {}, warmupFrames = 30 } = {}) {
+  let level = locked ? 0 : initialLevel, elapsed = 0, frames = 0, slow = 0, fast = 0, cooldown = 0, warmup = warmupFrames;
   return {
     get level() { return level; },
     sample(seconds) {

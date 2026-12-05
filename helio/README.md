@@ -1,16 +1,16 @@
-# Helio · 3D solar farm dashboard
+# Helio · Solar farm operations
 
-The Helio dashboard UI on top of the 3D solar farm.
+The gateway serves Helio at `/` and `/helio.html`. The farm site plan displays inverter status and active incidents. **Explore in 3D** opens the same farm scene from Overview and Dashboard. A saved interactive story opens in chat. Direct links support `?view=agents`, `?view=dashboard` and `?view=overview`.
 
-## Build
+## Build and verification
 
-```
-npm install
-npm run build        # -> out/index.html
-```
+From the repository root, run `npm --prefix command-centre run helio` followed by `npm --prefix command-centre run build`. Deploy the resulting `command-centre/dist/` directory together. The HTML file loads the shell, which imports the selected view on demand.
 
-`out/index.html` is self-contained: three.js, the dashboard, Xbot.glb and the grass texture are all inlined.
-Open it directly in a browser.
+`npm run test:apps` checks cold loads through the gateway using Chromium at 1366 × 768 with 4× CPU throttling, 10 Mbps download and 50 ms latency. Each view has a three-second budget to type in chat, read the dashboard power value or select an inverter with an active incident. The check uses fixture data and rejects requests for unselected view bundles and 3D assets.
+
+## Original standalone prototype
+
+The following notes describe the earlier self-contained demo.
 
 ## Files
 
@@ -80,7 +80,6 @@ The Active alert card shows the progress (dots), and the investigation report li
     returns to Helio's Overview; the floating quick menu stays available.
   - **Offline** (file opened directly, or no backend): an offline sample of the dashboard built from the demo story
     (`dashPage()`), with a banner saying so. The 3D farm is not drawn while it is open.
-  - To serve Helio with the gateway, copy `out/index.html` to the Command Centre's `public/helio.html` and run its build.
 
 ## Demo mode (on by default)
 

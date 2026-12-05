@@ -1,3 +1,5 @@
+import css from './story-evidence.css';
+const style=document.createElement('style');style.textContent=css;document.head.append(style);
 // The recordings annotate selected messages with comparisons available at that moment.
 function comparisonBars(chart, esc) {
   const fmt = new Intl.NumberFormat('en', {maximumFractionDigits: 1});

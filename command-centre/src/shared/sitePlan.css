@@ -1,0 +1,22 @@
+.site-plan{color:#e6eee9;font:14px/1.4 Inter,system-ui,sans-serif}
+.sp-field{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px clamp(12px,4vw,40px);background-color:#172b24;background-image:linear-gradient(90deg,transparent 49.5%,#62706370 49.5% 50.5%,transparent 50.5%),repeating-linear-gradient(0deg,transparent 0 21px,#d0e8dc09 21px 22px);padding:clamp(10px,2vw,24px);border:1px solid #43584c;border-radius:12px}
+.sp-field fieldset{border:0;min-width:0;margin:0;padding:0;display:grid;gap:6px}
+.sp-field legend{color:#c0d3c7;font-size:12px;font-weight:600;margin-bottom:9px}
+.sp-field button{display:flex;align-items:center;justify-content:space-between;gap:6px;text-align:left;min-width:0;min-height:38px;padding:6px 10px;border:1px solid #47655b;border-radius:4px;background:repeating-linear-gradient(90deg,transparent 0 17px,#84adbd12 17px 18px),linear-gradient(110deg,#29434a,#203031);color:#eef3ec;font:inherit;cursor:pointer}
+.sp-field button:hover{border-color:#92ae9f}
+.sp-field b{white-space:nowrap;font-size:.9em;font-variant-numeric:tabular-nums}
+.sp-field span{color:#c5d3c9;font-size:.8em}
+.sp-field button[data-incident=true],.sp-field button[data-state=fault]{border-color:#dea75c}
+.sp-field button[aria-pressed=true]{background:#314d40;outline:2px solid #d5edab;outline-offset:-2px}
+.site-plan button:focus-visible,.sp-explore:focus-visible{outline:3px solid white;outline-offset:2px}
+.sp-cases{display:flex;flex-wrap:wrap;gap:6px}
+.sp-cases:not(:empty){margin-top:10px}
+.sp-cases button,.sp-explore{background:#293c32;color:#f1dfba;font:inherit;border:1px solid #606b53;padding:7px 12px;border-radius:8px;cursor:pointer}
+#planView .sp-wrap{width:min(100%,1020px);margin:auto;padding:clamp(24px,7vh,72px) clamp(16px,4vw,52px) 100px}
+#planView header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:20px}
+#planView h1{font-size:clamp(24px,4vw,38px);font-weight:550;margin:0;letter-spacing:-.035em}
+#planView .sp-explore{background:#daebbf;color:#19261b;white-space:nowrap}
+#planView .sp-field button{min-height:clamp(42px,7vh,64px)}
+#planView output{display:block;color:#dae6d8;margin-top:16px}
+#planView .sp-status{color:#c7d1cb}
+@media(max-width:590px){.sp-field button{align-items:flex-start;flex-direction:column;justify-content:center}.sp-field{gap:6px 14px}}

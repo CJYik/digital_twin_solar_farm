@@ -3,8 +3,8 @@ import {STORIES, STORY_ORDER} from './story.js';
 const $ = id => document.getElementById(id);
 export const RUN_TITLES = {dust:STORIES.dust.title, crack:STORIES.crack.title, rain:'Rain on Inverter 9'};
 const pause = ms => new Promise(resolve => setTimeout(resolve,ms));
-async function state() {
-  const response = await fetch('/demo/state',{cache:'no-store'});
+async function state(signal) {
+  const response = await fetch('/demo/state',{cache:'no-store',signal});
   return response.ok ? response.json() : null;
 }
 export function installStoryPicker() {
@@ -50,13 +50,13 @@ async function waitForStory(id, previous) {
 }
 export async function currentStory() {
   try {
-    const s = await state();
+    const s = await state(AbortSignal.timeout(1500));
     if (!s?.interactive) return null;
     if (s.status === 'rewinding') {
       $('storyNotice').hidden = false; $('storyNotice').textContent = 'Preparing the story farm…';
-      while ((await state())?.status === 'rewinding') await pause(750);
+      while ((await state(AbortSignal.timeout(3000)))?.status === 'rewinding') await pause(750);
     }
-    const response = await fetch('/agent/story',{cache:'no-store'});
+    const response = await fetch('/agent/story',{cache:'no-store',signal:AbortSignal.timeout(3000)});
     if (response.ok) return response.json();
   } catch { /* ordinary gateways still offer general chat */ }
   return null;
