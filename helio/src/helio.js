@@ -15,8 +15,8 @@ const ORIGIN=location.origin==="null"?"*":location.origin;
 
 const css=document.createElement("style");css.textContent=CSS;document.head.append(css);
 document.body.insertAdjacentHTML("beforeend",`<section id="offline" hidden role="alert"><h1>The agents are offline</h1>
-<p>Helio shows the farm and the solar-agents agents live, through the team gateway. Nothing is answering at <code>/health</code>.</p>
-<p>Start the platform backend, solar-agents and <code>npm run gateway</code> (see RUN_WITH_BACKEND.md in vsf-command-centre), then open Helio from the gateway, for example <code>http://127.0.0.1:8080/helio.html</code>.</p>
+<p>We can’t connect to your farm right now. Live readings and agent updates are temporarily unavailable.</p>
+<p>Please try again when the connection is restored.</p>
 <button type="button" id="retry" class="btn pri">Try again</button></section>`);
 
 /* ---------- live views ---------- */
@@ -77,7 +77,7 @@ function checkLive(){
   const t=new Promise(r=>setTimeout(()=>r(null),1500));
   return Promise.race([fetch("/health",{cache:"no-store"}).then(r=>r.ok?r.json():null).catch(()=>null),t]).then(h=>!!(h&&h.playback));
 }
-boot.step(.6,"Connecting to the platform");
+boot.step(.6,"Connecting to your farm");
 S.live=await checkLive();
 document.body.classList.toggle("live",S.live);
 boot.step(.9,S.live?"Waking the agents":"The agents are offline");

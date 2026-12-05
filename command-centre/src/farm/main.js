@@ -821,6 +821,7 @@ function loadModels() {
   fetch('assets/Xbot.glb').then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(r.status))).then(parse).catch((e) => console.warn('Xbot.glb not loaded, using built-in characters', e));
 }
 
+import { userMessage } from '../shared/uiText.js';
 /* ---------------- animation helpers (real time; the platform owns sim time) ---------------- */
 let realT = 0;
 let tweens = [];
@@ -917,7 +918,7 @@ function openCard(a) {
   api.agentProfile(a.id).then((p) => {
     const soul = String((p.soul && p.soul.text) || '').split(/\n\s*\n/).map((x) => x.trim()).filter((x) => x && !/^#\s/.test(x));
     a.blurb = soul[0] || ''; a.tools = p.tools || [];
-  }).catch((e) => { a.blurb = `Profile unavailable: ${e.message}`; a.tools = []; })
+  }).catch((e) => { a.blurb = `Profile unavailable: ${userMessage(e)}`; a.tools = []; })
     .finally(() => { if (cardAgent === a) renderCard(); });
   $('cClose').focus({ preventScroll: true });
   $('hint').classList.add('gone');
@@ -947,7 +948,7 @@ function renderCard() {
   $('cName').textContent = a.name;
   $('cRole').textContent = a.role;
   // who the agent is and its tools come from solar-agents (SOUL.md, agent.json), read when the card opens
-  $('cBlurb').textContent = a.blurb || 'Loading this agent\'s profile from solar-agents…';
+  $('cBlurb').textContent = a.blurb || 'Loading this agent\'s profile…';
   const k = KIND[a.kind] || KIND.idle;
   $('cStatus').innerHTML = `<span class="pill" style="--p:${k[1]}"><span></span>${k[0]}</span><span class="task">${esc(a.task)}</span>`;
   $('cTools').innerHTML = a.tools.map((t) => `<code>${esc(t)}</code>`).join('');
@@ -1029,7 +1030,7 @@ async function renderInfo() {
   $('cInfo').innerHTML = base + (s.optimizer_count ? '<h4>Modules (optimizers)</h4><div class="mstrip" id="mstrip"><p class="empty">Loading…</p></div><div id="mdetail"></div>' : '<p class="empty">No module-level optimizers on this string.</p>');
   if (!s.optimizer_count) return;
   let opts = [];
-  try { opts = items(await api.optimizers(t.id)); } catch (e) { if (my === infoSeq) $('mstrip').innerHTML = `<p class="empty">Optimizer data unavailable: ${esc(e.message)}</p>`; return; }
+  try { opts = items(await api.optimizers(t.id)); } catch (e) { if (my === infoSeq) $('mstrip').innerHTML = `<p class="empty">Optimizer data unavailable: ${esc(userMessage(e))}</p>`; return; }
   if (my !== infoSeq) return;
   if (!opts.length) { $('mstrip').innerHTML = '<p class="empty">Optimizers are off (no light).</p>'; return; }
   const pick = (m) => {
@@ -1073,8 +1074,8 @@ bus.on('clock:mode', syncHud);
 // operator panel (?op=1): branch switch and reset — never shown to the audience
 if (new URLSearchParams(location.search).get(CFG.operatorParam) === '1') {
   const op = $('opPanel'); op.hidden = false;
-  op.querySelector('#opBranch').addEventListener('change', async (e) => { try { await api.simBranch(e.target.value); toast(`Branch: ${e.target.value}`); } catch (er) { toast(er.message, 'warn'); } clock.sync(); });
-  op.querySelector('#opReset').addEventListener('click', async () => { try { await api.simReset(); } catch (er) { toast(er.message, 'warn'); } resetScene(); clock.sync(); });
+  op.querySelector('#opBranch').addEventListener('change', async (e) => { try { await api.simBranch(e.target.value); toast(`Branch: ${e.target.value}`); } catch (er) { toast(userMessage(er), 'warn'); } clock.sync(); });
+  op.querySelector('#opReset').addEventListener('click', async () => { try { await api.simReset(); } catch (er) { toast(userMessage(er), 'warn'); } resetScene(); clock.sync(); });
   bus.on('clock:mode', (m) => { if (m.branch) op.querySelector('#opBranch').value = m.branch; });
 }
 // connection badge

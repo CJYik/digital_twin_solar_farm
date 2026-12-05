@@ -3,6 +3,7 @@
 // /agent/profile/<role> (soul, playbooks, tools, memory, limits) and /agent/runs/<role> (recent platform runs).
 // Agent text is shown as text: it is escaped before the few formatting marks (bold, bullets, record IDs) are applied.
 import CSS from './agents.css';
+import {userMessage} from '../../command-centre/src/shared/uiText.js';
 import {clay} from './avatar.js';
 import {KEY, mentionsFor, timeline, workItems} from './group.js';
 
@@ -26,8 +27,8 @@ const POLL_MS = 1500, REPLY_TIMEOUT_MS = 180000, REFRESH_MS = 15000;
 const REASONS = {'routine.hourly': 'Hourly check', 'routine.startup': 'Startup review', 'routine.daily': 'Daily review',
   'anomaly.detected': 'New anomaly', 'approval.requested': 'Approval requested', 'task.completed': 'Task completed',
   'incident.updated': 'Incident updated', 'incident.stale': 'Stale incident check', 'handoff': 'Handoff'};
-const STOPS = {MaxTurnsExceeded: 'ran out of turns', repeat_limit: 'repeat guard', UserError: 'stopped by a guard',
-  workspace_limit: 'spend cap', timeout: 'time limit', tool_limit: 'tool budget'};
+const STOPS = {MaxTurnsExceeded: 'step limit reached', repeat_limit: 'repeated action limit', UserError: 'could not complete the request',
+  workspace_limit: 'spending limit', timeout: 'time limit', tool_limit: 'action limit'};
 
 const S = {who: 'group', tab: 'activity', sub: null, replyTo: 'mgr', mounted: false, data: {}, sending: false, timer: null};
 const $ = (id) => document.getElementById(id);
@@ -102,7 +103,7 @@ async function json(url, options) {
   if (!res.ok) {
     const detail = body && (body.detail?.message || body.detail?.detail || (Array.isArray(body.detail) && body.detail[0]?.msg) || body.detail || body.error?.message);
     const err = new Error(typeof detail === 'string' ? detail : `HTTP ${res.status}`);
-    err.status = res.status;
+    err.status = res.status; err.code = body?.detail?.code || body?.error?.code;
     throw err;
   }
   return body;
@@ -114,16 +115,16 @@ async function loadChat(key) {
   try {
     const page = await json(chatUrl(key, '?limit=30'));
     d.turns = page.turns || []; d.epoch = page.context_epoch; d.chatError = null;
-  } catch (e) { d.chatError = e.message; d.turns ||= []; }
+  } catch (e) { d.chatError = userMessage(e, 'The conversation is unavailable right now. Please try again.'); d.turns ||= []; }
 }
 async function loadProfile(key) {
   const d = S.data[key] ||= {};
-  try { d.profile = await json(`/agent/profile/${key}`); d.profileError = null; } catch (e) { d.profileError = e.message; }
+  try { d.profile = await json(`/agent/profile/${key}`); d.profileError = null; } catch (e) { d.profileError = userMessage(e, 'The agent profile is unavailable right now.'); }
 }
 async function loadRuns(key) {
   const d = S.data[key] ||= {};
   try { d.runs = (await json(`/agent/runs/${key}?limit=20`)).runs || []; d.runsError = null; } catch (e) {
-    d.runsError = e.status === 404 ? 'Run history needs the gateway route /agent/runs (coming).' : e.message;
+    d.runsError = userMessage(e, 'Activity history is unavailable right now.');
   }
 }
 
@@ -140,7 +141,7 @@ async function loadSettings(key, {discard = false} = {}) {
     d.settings = saved; d.settingsError = null;
     if (discard || !d.draft || !changed(d)) d.draft = draftOf(saved);
   } catch (e) {
-    d.settingsError = e.status === 404 ? 'Editing needs the gateway route /agent/settings (coming).' : e.message;
+    d.settingsError = userMessage(e, 'Settings editing is unavailable right now.');
   }
 }
 // model and effort are sent only when the agents backend offers a choice of them
@@ -164,7 +165,7 @@ async function saveSettings(key) {
     const next = await json(`/agent/settings/${key}`, {method: 'PATCH', body: JSON.stringify(body)});
     d.settings = next; d.draft = draftOf(next); d.saveNotice = 'Saved. Instructions apply to new runs.';
     loadProfile(key).then(() => { if (S.who === key && !S.sub) renderSide(); });
-  } catch (e) { d.saveError = e.message; }
+  } catch (e) { d.saveError = userMessage(e, 'The settings could not be saved. Please try again.'); }
   d.saving = false;
   if (S.who === key) renderSide();
 }
@@ -177,7 +178,7 @@ const ROLE_NAMES = {farm_manager: 'Farm Manager', platform_engineer: 'Platform E
 const KINDS = {remote_mcp: 'MCP server', supabase: 'Supabase', inspection_media: 'Inspection media'};
 async function loadConnectors() {
   try { CONN.items = await json('/agent/connectors'); CONN.error = null; } catch (e) {
-    CONN.error = e.status === 404 ? 'Connectors need the gateway route /agent/connectors (coming).' : e.message;
+    CONN.error = userMessage(e, 'Sources are unavailable right now.');
   }
   const c = CONN.draft && CONN.items?.find((x) => x.id === CONN.draft.id);
   if (c && !accessChanged(c)) CONN.draft = accessDraft(c);
@@ -191,7 +192,7 @@ const hostOf = (url) => { try { return new URL(url).host; } catch { return url |
 const tested = (c) => (c.last_test?.passed ? c.last_test : null);
 async function connectorAction(work, after) {
   CONN.busy = true; CONN.err = null; renderSide();
-  try { const r = await work(); await loadConnectors(); after?.(r); } catch (e) { CONN.err = e.message; await loadConnectors(); }
+  try { const r = await work(); await loadConnectors(); after?.(r); } catch (e) { CONN.err = userMessage(e, 'The source could not be updated. Please try again.'); await loadConnectors(); }
   CONN.busy = false; renderSide();
 }
 const patchConnector = (c, edit) => json(`/agent/connectors/${c.id}`, {method: 'PATCH', body: JSON.stringify({revision: c.revision, ...edit})});
@@ -199,7 +200,7 @@ const testConnector = (c) => json(`/agent/connectors/${c.id}/test?config_revisio
 async function loadFeed() {
   const d = S.data.group ||= {};
   try { d.feed = (await json('/agent/feed?limit=200')).items || []; d.feedError = null; } catch (e) {
-    d.feedError = e.status === 404 ? "What the agents tell each other needs the gateway route /agent/feed (coming)." : e.message;
+    d.feedError = userMessage(e, 'Team activity is unavailable right now. You can still use the conversation.');
   }
 }
 
@@ -228,7 +229,7 @@ async function send(text) {
     d.sendError = results.flatMap((result, i) => {
       if (result.status === 'fulfilled') return [];
       const role = deliveries[i].mentions?.[0];
-      return [role ? `${nameOf(KEY[role])}: ${result.reason.message}` : result.reason.message];
+      return [role ? `${nameOf(KEY[role])}: ${userMessage(result.reason, 'The message could not be sent. Please try again.')}` : userMessage(result.reason, 'The message could not be sent. Please try again.')];
     }).join(' · ');
   } finally {
     d.turns = d.turns.filter((turn) => !pending.includes(turn));
@@ -363,9 +364,9 @@ function renderChat() {
   $('agSend').disabled = S.sending;
 }
 function runHTML(r) {
-  const what = REASONS[r.reason] || r.reason || 'Run';
+  const what = REASONS[r.reason] || 'Agent activity';
   const secs = r.finished_at ? Math.round((new Date(r.finished_at) - new Date(r.started_at)) / 1000) : null;
-  const how = r.status === 'running' ? 'Working now' : r.status === 'failed' ? `Stopped · ${STOPS[r.error] || r.error || 'error'}` : 'Done';
+  const how = r.status === 'running' ? 'Working now' : r.status === 'failed' ? `Stopped · ${STOPS[r.error] || 'could not complete the work'}` : 'Done';
   const bits = [how, `${r.tool_calls} tool calls`, secs != null ? `${secs} s` : null, r.cost_usd ? `$${r.cost_usd.toFixed(2)}` : null].filter(Boolean);
   return `<li class="ag-run ag-${esc(r.status)}"><time>${esc(time(r.started_at))}</time><span><b>${esc(what)}${r.incident_id ? ` · ${esc(r.incident_id)}` : ''}</b><small>${esc(bits.join(' · '))}</small></span><i></i></li>`;
 }
@@ -395,17 +396,17 @@ function editPage(a, p, d) {
   let body;
   if (S.sub === 'soul') {
     body = `<h3>Personality &amp; instructions</h3><p class="ag-ed-p">Define how this agent works, communicates and makes decisions.</p>
-      <label class="ag-ed-l" for="agSoul">SOUL.md</label><textarea id="agSoul" class="ag-ed-t" data-field="soul" spellcheck="false" maxlength="16000" ${off ? 'disabled' : ''}>${esc(dr.soul)}</textarea>`;
+      <label class="ag-ed-l" for="agSoul">Instructions</label><textarea id="agSoul" class="ag-ed-t" data-field="soul" spellcheck="false" maxlength="16000" ${off ? 'disabled' : ''}>${esc(dr.soul)}</textarea>`;
   } else if (S.sub === 'memory') {
     const facts = p.memory?.facts || [];
     body = `<h3>Memory notes</h3><p class="ag-ed-p">Shared context for this agent. Verified outcomes are listed separately below.</p>
-      <label class="ag-ed-l" for="agMemory">MEMORY.md</label><textarea id="agMemory" class="ag-ed-t ag-ed-short" data-field="memory" spellcheck="false" maxlength="8000"
+      <label class="ag-ed-l" for="agMemory">Memory notes</label><textarea id="agMemory" class="ag-ed-t ag-ed-short" data-field="memory" spellcheck="false" maxlength="8000"
         placeholder="Site knowledge, team preferences and things this agent should remember…" ${off ? 'disabled' : ''}>${esc(dr.memory)}</textarea>
       ${facts.length ? group('Verified outcomes', facts.map((f) => row('check', oneLine(f.text || f.value || JSON.stringify(f), 120)))) : ''}`;
   } else if (S.sub === 'model') {
     const choice = (name, value, label, note, on) => `<label class="ag-row ag-tool"><span class="ag-row-b"><span class="ag-row-l">${esc(label)}${note ? `<small>${esc(note)}</small>` : ''}</span>
       <input type="radio" class="ag-radio" name="${name}" data-field="${name}" value="${esc(value)}" aria-label="${esc(label)}" ${on ? 'checked' : ''} ${off ? 'disabled' : ''}></span></label>`;
-    body = `<h3 id="agModelH">Model</h3><p class="ag-ed-p">The model this agent thinks with, for chat replies and incident runs. Each takes the same amount of context.</p>
+    body = `<h3 id="agModelH">Model</h3><p class="ag-ed-p">Choose the model this agent uses for conversations and investigations.</p>
       <div class="ag-group" role="radiogroup" aria-labelledby="agModelH">${st.models.map((m) => choice('model', m.id, m.label, m.id, dr.model === m.id)).join('')}</div>
       <h3 id="agEffortH">Thinking level</h3><p class="ag-ed-p">How long the model reasons before it answers. Higher is more thorough and slower.</p>
       <div class="ag-group" role="radiogroup" aria-labelledby="agEffortH">${st.efforts.map((e) => choice('effort', e, EFFORTS[e] || e, EFFORT_NOTES[e], dr.effort === e)).join('')}</div>`;
@@ -417,7 +418,7 @@ function editPage(a, p, d) {
   const dirty = changed(d);
   return `<div class="ag-edit">${body}</div>
     ${d.saveError ? `<p class="ag-ed-err" role="alert">${esc(d.saveError)} <button type="button" class="ag-ed-reload" data-reload="1">Reload saved settings</button></p>` : ''}
-    <div class="ag-ed-foot"><span id="agSaveState">${dirty ? 'Unsaved changes' : `Revision ${st.revision}`}</span>
+    <div class="ag-ed-foot"><span id="agSaveState">${dirty ? 'Unsaved changes' : `Saved version ${st.revision}`}</span>
       <button type="button" id="agSave" class="ag-ed-save" ${!dirty || off || !dr.soul.trim() ? 'disabled' : ''}>${off ? 'Saving…' : 'Save settings'}</button></div>
     ${d.saveNotice ? `<p class="ag-ed-ok" role="status">${esc(d.saveNotice)}</p>` : ''}`;
 }
@@ -444,7 +445,7 @@ function connectorsPage(a) {
     ${CONN.others ? (rest.length ? `<div class="ag-group">${rest.map(srcRow).join('')}</div>` : '<p class="ag-note">No other sources in this workspace.</p>') : ''}
     <h4 class="ag-h4">Add a source</h4><p class="ag-ed-p">Every source starts switched off until it passes a test and you give an agent access.</p>
     <div class="ag-adds">${card('supabase', 'bolt', 'Supabase', 'Sign in, pick a project, and agents can query its database read-only', false)}
-      ${card('remote_mcp', 'server', 'MCP server', 'Any HTTPS MCP server; approve its read-only tools', true)}
+      ${card('remote_mcp', 'server', 'MCP server', 'Connect a server and approve the tools your agents can use', true)}
       ${card('inspection_media', 'camera', 'Inspection media', 'Upload drone photos or video for an inspection', false)}</div></div>`;
 }
 function sourcePage(a) {
@@ -463,7 +464,7 @@ function sourcePage(a) {
   const grantOf = (who) => !!d.grants.find((g) => g.role === role)?.identities.includes(who);
   return `<div class="ag-edit"><h3>${esc(c.name)}</h3><p class="ag-ed-p">${esc(KINDS[c.kind] || c.kind)}</p>
     <div class="ag-group">${meta.map(([k, v]) => `<div class="ag-row"><span class="ag-row-b"><span class="ag-row-l">${esc(k)}</span><span class="ag-row-v ag-wrap">${esc(v || '—')}</span></span></div>`).join('')}</div>
-    ${issue ? `<p class="ag-ed-err" role="alert">${esc(issue.detail || issue.code)}</p>` : ''}
+    ${issue ? `<p class="ag-ed-err" role="alert">${esc(userMessage({code: issue.code, message: issue.detail}, 'This source is unavailable. Check its settings and test it again.'))}</p>` : ''}
     <div class="ag-btns"><button type="button" class="ag-btn" data-ctest="1" ${off ? 'disabled' : ''}>${off ? 'Working…' : 'Test'}</button></div>
     <div class="ag-group">${toggle('Connector on', c.enabled, 'data-enable="1"', off || (!c.enabled && !canEnable), c.enabled ? '' : canEnable ? 'Ready to switch on' : 'Needs a passing test, an approved tool and an agent with access')}</div>
     ${c.kind === 'remote_mcp' ? `<h4 class="ag-h4">Tools</h4>${tools.length ? `<div class="ag-group">${tools.map((x) => toggle(x.name, d.caps.includes(x.name), `data-cap="${esc(x.name)}"`, off || !x.grantable || shared,
@@ -480,7 +481,7 @@ function sourcePage(a) {
 }
 function addMcpPage() {
   return `<form id="agMcpForm" class="ag-edit" autocomplete="off"><h3>Connect an MCP server</h3>
-    <p class="ag-ed-p">Use the server's Streamable HTTP URL over HTTPS. Keep tokens out of the URL. Agents only get tools the server declares read-only and that you approve after a test.</p>
+    <p class="ag-ed-p">Enter the connection address supplied by your provider. Only approved, read-only tools are available to agents.</p>
     <label class="ag-ed-l" for="agMcpName">Connector name</label><input id="agMcpName" class="ag-in" name="name" maxlength="80" required>
     <label class="ag-ed-l" for="agMcpUrl">Server URL</label><input id="agMcpUrl" class="ag-in" name="endpoint" type="url" maxlength="500" required placeholder="https://example.com/mcp">
     <label class="ag-ed-l" for="agMcpAuth">Authentication</label><select id="agMcpAuth" class="ag-in" name="auth"><option value="bearer">Bearer token</option><option value="api_key">X-API-Key header</option><option value="none">No authentication</option></select>
@@ -499,9 +500,9 @@ async function addMcp(form) {
   try {
     const c = await json('/agent/connectors', {method: 'POST', body: JSON.stringify(body)});
     S.sub = 'source'; S.src = c.id; CONN.draft = null;
-    try { await testConnector(c); } catch (e) { CONN.err = `Saved ${name}, but its test failed: ${e.message}`; }
+    try { await testConnector(c); } catch (e) { CONN.err = `Saved ${name}, but its test failed: ${userMessage(e, "The connection test could not be completed.")}`; }
     await loadConnectors();
-  } catch (e) { CONN.err = e.message; CONN.keep = keep; }
+  } catch (e) { CONN.err = userMessage(e, 'The source could not be updated. Please try again.'); CONN.keep = keep; }
   CONN.busy = false; renderSide();
   if (S.sub === 'add-mcp' && CONN.keep) {
     const el = $('agMcpForm'); el.elements.name.value = CONN.keep.name; el.elements.endpoint.value = CONN.keep.endpoint; el.elements.auth.value = CONN.keep.auth;
@@ -561,12 +562,12 @@ function renderSide() {
   const a = agent(S.who), d = S.data[S.who] || {}, p = d.profile;
   const last = (d.runs || [])[0];
   const status = !last ? '' : last.status === 'running' ? '<span class="ag-pill ag-on">Working now</span>'
-    : last.status === 'failed' ? `<span class="ag-pill ag-warn">Last run stopped · ${esc(STOPS[last.error] || last.error)}</span>` : '<span class="ag-pill ag-ok">Last run done</span>';
+    : last.status === 'failed' ? `<span class="ag-pill ag-warn">Last run stopped · ${esc(STOPS[last.error] || 'could not complete the work')}</span>` : '<span class="ag-pill ag-ok">Last run done</span>';
   let body;
   if (S.tab === 'activity') {
     body = d.runsError ? `<p class="ag-note">${esc(d.runsError)}</p>`
       : !d.runs ? '<p class="ag-note">Loading…</p>'
-      : d.runs.length ? `<ul class="ag-runs">${d.runs.map(runHTML).join('')}</ul>` : '<p class="ag-note">No platform runs yet.</p>';
+      : d.runs.length ? `<ul class="ag-runs">${d.runs.map(runHTML).join('')}</ul>` : '<p class="ag-note">No activity yet.</p>';
   } else if (d.profileError) body = `<p class="ag-note">${esc(d.profileError)}</p>`;
   else if (!p) body = '<p class="ag-note">Loading…</p>';
   else body = S.sub ? settingsPage(a, p) : settingsList(a, p, last);
@@ -657,7 +658,7 @@ export function mountAgents() {
     const footer = () => {
       const d = S.data[S.who]; if (!d?.draft) return;
       const dirty = changed(d); d.saveNotice = null; $('agSide').querySelector('.ag-ed-ok')?.remove();
-      $('agSaveState').textContent = dirty ? 'Unsaved changes' : `Revision ${d.settings.revision}`;
+      $('agSaveState').textContent = dirty ? 'Unsaved changes' : `Saved version ${d.settings.revision}`;
       $('agSave').disabled = !dirty || !d.draft.soul.trim();
     };
     $('agSide').addEventListener('input', (e) => {

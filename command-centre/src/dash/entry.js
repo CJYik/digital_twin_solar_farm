@@ -1,3 +1,4 @@
+import { userMessage } from '../shared/uiText.js';
 // VSF Command Centre — live dashboard. All figures come from the platform REST API and SSE.
 import { api, CFG, items, invId, strId, parseStr, normId } from '../shared/api.js';
 import { bus } from '../shared/bus.js';
@@ -121,7 +122,7 @@ async function drawBatteryDay() {
   const svg = $('bsvg'); svg.innerHTML = '';
   let d;
   try { d = await api.history([AUX.ess, AUX.meter], ['soc', 'power_kw', 'active_power_kw'], isoLocal(day), isoLocal(day + 86400000 - 1), '5m'); }
-  catch (e) { svg.innerHTML = `<text x="10" y="20" fill="#a3adba" font-size="12">History unavailable: ${esc(e.message)}</text>`; return; }
+  catch (e) { svg.innerHTML = `<text x="10" y="20" fill="#a3adba" font-size="12">History unavailable: ${esc(userMessage(e))}</text>`; return; }
   const soc = seriesOf(d, AUX.ess, 'soc'), pw = seriesOf(d, AUX.ess, 'power_kw'), gr = seriesOf(d, AUX.meter, 'active_power_kw');
   const W = svg.clientWidth || 300, H = svg.clientHeight || 170, pad = 22;
   svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
@@ -167,8 +168,8 @@ function renderAgentCard() {
   const tr = TRACE[k] || [];
   $('agBody').innerHTML = `<h4 style="margin:14px 0 10px;font-size:12px;color:var(--mute)">Reasoning and actions (ReAct)</h4>` +
     (tr.length ? `<ol class="trace">${tr.map((e) => `<li style="--k:${KCOL[e.kind] || '#8a94a3'}"><div class="mt"><time>${esc(e.t)}</time><span class="k">${esc(e.kind)}</span>${e.inc ? `<span class="fr">${esc(e.inc)}</span>` : ''}${e.to ? `<span class="fr">to ${esc((AGENT_META[agentKey(e.to)] || {}).name || e.to)}</span>` : ''}</div><p>${esc(e.text)}</p>${e.code ? `<pre class="tool">${esc(e.code)}</pre>` : ''}</li>`).join('')}</ol>`
-      : '<p class="empty">No steps yet. The platform event stream will fill this in.</p>') +
-    `<div id="agProfile">${PROFILES[k] ? profileHTML(PROFILES[k]) : '<p class="empty">Loading this agent\'s profile from solar-agents…</p>'}</div>`;
+      : '<p class="empty">No activity yet. Updates will appear here.</p>') +
+    `<div id="agProfile">${PROFILES[k] ? profileHTML(PROFILES[k]) : '<p class="empty">Loading this agent\'s profile…</p>'}</div>`;
   const b = $('agBody'); b.scrollTop = b.scrollHeight;
 }
 // the agent's definition lives in solar-agents (SOUL.md, skills, tools, memory); re-read it each time the card opens
@@ -176,7 +177,7 @@ function loadProfile(k) {
   if (!profileLoading[k]) {
     profileLoading[k] = api.agentProfile(k)
       .then((p) => { PROFILES[k] = p; })
-      .catch((e) => { PROFILES[k] = null; profileError[k] = e.message; })
+      .catch((e) => { PROFILES[k] = null; profileError[k] = userMessage(e, 'The agent profile is unavailable right now.'); })
       .finally(() => {
         profileLoading[k] = null;
         if (openAgent !== k || !$('agProfile')) return;
@@ -295,7 +296,7 @@ async function renderInfo() {
       ${d.optimizer_count ? '<h4 style="margin:10px 0 2px;font-size:11.5px;color:var(--mute)">Modules (optimizers)</h4><div class="mstrip" id="mstrip"><span class="smp">Loading…</span></div><div id="mdet"></div>' : ''}`;
     if (d.optimizer_count) {
       let opts = [];
-      try { opts = items(await api.optimizers(id)); } catch (e) { if (my === infoSeq) $('mstrip').innerHTML = `<span class="smp">Unavailable: ${esc(e.message)}</span>`; return; }
+      try { opts = items(await api.optimizers(id)); } catch (e) { if (my === infoSeq) $('mstrip').innerHTML = `<span class="smp">Unavailable: ${esc(userMessage(e))}</span>`; return; }
       if (my !== infoSeq) return;
       if (!opts.length) { $('mstrip').innerHTML = '<span class="smp">Optimizers are off (no light).</span>'; return; }
       $('mstrip').innerHTML = opts.map((o) => { const m = o.position || o.module, h = Math.max(0, Math.min(1, (o.temp_delta_c || 0) / 18)); return `<button type="button" data-m="${m}" style="background:${o.status === 'disconnected' ? '#3a4556' : `hsl(${Math.round(210 - h * 200)} ${55 + h * 35}% ${30 + h * 22}%)`}" title="M${m}">${m}</button>`; }).join('');
@@ -463,7 +464,7 @@ async function drawChart({ resetReplay = true } = {}) {
       $('clegend').innerHTML = `<span><i style="background:#f5a623"></i>Energy per day (kWh)</span><span><i style="background:rgba(245,166,35,.45)"></i>Today so far</span>`;
       $('csrc').innerHTML = '<b>GET /plants/{id}/energy?interval=1d</b>';
     }
-  } catch (e) { if (my === chartSeq) { clear(); el('text', { x: 12, y: 24, fill: '#a3adba', 'font-size': 12 }, svg).textContent = `Chart unavailable: ${e.message}`; } }
+  } catch (e) { if (my === chartSeq) { clear(); el('text', { x: 12, y: 24, fill: '#a3adba', 'font-size': 12 }, svg).textContent = `Chart unavailable: ${userMessage(e)}`; } }
 }
 function hover(svg, pts, X, Y, label) {
   const tip = $('ctip'), fig = $('cfig');
@@ -635,7 +636,7 @@ function paintApprovals() {
   $('appr').querySelectorAll('[data-ap]').forEach((b) => b.addEventListener('click', async () => {
     b.disabled = true;
     try { await api.decideApproval(b.dataset.ap, b.dataset.d, 'Decided by the owner in the Command Centre'); refreshers.approvals(); }
-    catch (e) { b.disabled = false; alert(`Could not send the decision: ${e.message}`); }
+    catch (e) { b.disabled = false; alert(`Could not send the decision: ${userMessage(e)}`); }
   }));
 }
 

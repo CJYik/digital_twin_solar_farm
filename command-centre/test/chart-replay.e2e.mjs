@@ -54,6 +54,11 @@ test('daily curves reveal in ten seconds, pause/resume/restart locally, without 
     await page.locator('#cDay').selectOption(String(Date.parse('2026-11-21T00:00:00+08:00')));
     await page.waitForFunction(() => !document.querySelector('#cReplay').disabled);
     const full = await width(page), button = page.locator('#cReplay');
+    // The operator explicitly kept the existing technical data-source disclosure.
+    await page.locator('#srcBtn').click();
+    assert.match(await page.locator('#csrc').innerText(), /GET \/history\/chart/);
+    assert.equal(await page.locator('#csrc').isVisible(), true);
+    await page.locator('#srcBtn').click();
     const loaded = requests.filter(r => r.path === '/api/v1/history/chart').length;
     await button.click(); assert.ok((await width(page)) < full * 0.05);
     await page.waitForTimeout(2500);

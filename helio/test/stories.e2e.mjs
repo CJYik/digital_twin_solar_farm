@@ -207,10 +207,36 @@ test('Restart is offered only when the supervisor and the 09:45 checkpoint are t
     reset(); demo = state;
     const page = await openStory('crack');
     await page.getByRole('button', {name: 'Live farm'}).click();
-    await page.locator('#stMenu').getByText(state ? /no 09:45 checkpoint/ : /demo supervisor/).waitFor();
+    await page.locator('#stMenu').getByText(state ? /No saved starting point is available for 09:45/ : /Restart is unavailable right now/).waitFor();
     assert.equal(await page.getByRole('button', {name: 'Restart from 09:45'}).isDisabled(), true);
+    assert.doesNotMatch(await page.locator('#stMenu').innerText(), /supervisor|gateway|scripts\/|\.mjs|checkpoint/);
+    await page.getByRole('button', {name: 'Play 4×'}).click();
+    assert.equal(clockCalls.at(-1).paused, false);
     await page.close();
   }
+});
+
+test('restart failure explains the unavailable action without exposing internal commands or errors', async () => {
+  reset(); demo = {...demo, status: 'failed', error: 'node scripts/demo-control.mjs: sqlite3.OperationalError'};
+  const page = await openStory('crack');
+  await page.getByRole('button', {name: 'Live farm'}).click();
+  const menu = page.locator('#stMenu');
+  await menu.getByText('The farm could not be restarted. Please try again.').waitFor();
+  assert.doesNotMatch(await menu.innerText(), /scripts\/|\.mjs|sqlite|supervisor|gateway/);
+  assert.equal(await page.getByRole('button', {name: 'Play 4×'}).isEnabled(), true);
+  await page.close();
+});
+
+test('offline page offers retry without deployment commands or internal addresses', async () => {
+  const page = await browser.newPage();
+  await page.route('**/health', route => route.fulfill({status: 503, json: {ok: false}}));
+  await page.goto(`${base}/helio.html`);
+  const offline = page.locator('#offline');
+  await offline.waitFor({state: 'visible'});
+  assert.match(await offline.innerText(), /Live readings and agent updates are temporarily unavailable/);
+  assert.doesNotMatch(await offline.innerText(), /gateway|backend|npm|\/health|127\.0\.0\.1|\.md/);
+  assert.equal(await offline.getByRole('button', {name: 'Try again'}).isEnabled(), true);
+  await page.close();
 });
 
 test('Cracked panel replays through the technician visit without moving the live farm', async () => {

@@ -1,6 +1,7 @@
+import { userMessage } from '../shared/uiText.js';
 // Helio Command Centre — "live map" layout (option D).
 // Every figure comes from the platform REST API and SSE; offline, scripts/offline_shim.js answers the same calls
-// from recorded backend data. The case (steps, drone, approval, recovery) is rebuilt from the event stream, which
+// from recorded farm data. The case (steps, drone, approval, recovery) is rebuilt from the event stream, which
 // replays the whole day on connect, so a reload always lands on the right state.
 import { CFG, get, invId, strId, normId, parseStr } from './shared/api.js';
 import { bus } from './shared/bus.js';
@@ -177,9 +178,9 @@ function paintHeader() {
   $('hRun').className = 'run' + (running ? '' : ' paused');
   $('hMode').textContent = ms == null ? '' : running ? (REPLAY ? 'following 3D' : `×${Math.round(clock.speed)}`) : 'paused';
   const src = $('hSrc');
-  if (REPLAY) { src.className = 'chip replay'; src.innerHTML = '<i></i><b>Replay</b><span class="k">recorded backend data</span>'; }
-  else if (sseState.connected && !clock.error) { src.className = 'chip live'; src.innerHTML = '<i></i><b>Live</b><span class="k">platform API</span>'; }
-  else { src.className = 'chip warn'; src.innerHTML = '<i></i><b>Offline</b><span class="k">no backend</span>'; }
+  if (REPLAY) { src.className = 'chip replay'; src.innerHTML = '<i></i><b>Replay</b><span class="k">recorded farm data</span>'; }
+  else if (sseState.connected && !clock.error) { src.className = 'chip live'; src.innerHTML = '<i></i><b>Live</b><span class="k">farm connected</span>'; }
+  else { src.className = 'chip warn'; src.innerHTML = '<i></i><b>Offline</b><span class="k">connection lost</span>'; }
   const s = stepNow(), hc = $('hCase');
   if (!s) { hc.className = 'chip ok'; hc.innerHTML = '<i></i><b>No open case</b>'; }
   else { hc.className = 'chip ' + (s === 7 ? 'ok' : 'warn'); hc.innerHTML = `<i></i><b class="num">${esc(C.id)}</b><span class="k">· ${stepLabel(s)}</span>${cases.size > 1 ? `<span class="k">+${cases.size - 1}</span>` : ''}`; }
@@ -246,14 +247,14 @@ function paintNeeds() {
     const money = a.cost ? `Cost ${cur(a.cost)}${b.projected_30d_benefit != null ? ` · saves ${cur(b.projected_30d_benefit)} in 30 days` : ''}` : '';
     return `<div class="ap"><p><b>${esc(a.approval_id)}</b> · ${esc(subj.kind || '')} ${esc(subj.id || '')}${a.incident_id ? ` · ${esc(a.incident_id)}` : ''}</p>
       <small>${esc(a.summary || '')}${money ? ' ' + esc(money) : ''}${a.requested_by ? ` · asked by ${esc(NAME(a.requested_by))}` : ''}</small>
-      <div class="btns"><button class="ok" data-ap="${esc(a.approval_id)}" data-d="approve" ${REPLAY || deciding.has(a.approval_id) ? 'disabled' : ''}>Approve</button><button class="no" data-ap="${esc(a.approval_id)}" data-d="reject" ${REPLAY || deciding.has(a.approval_id) ? 'disabled' : ''}>Reject</button>${REPLAY ? '<small style="margin:6px 0 0 6px">needs the live backend</small>' : ''}</div></div>`;
+      <div class="btns"><button class="ok" data-ap="${esc(a.approval_id)}" data-d="approve" ${REPLAY || deciding.has(a.approval_id) ? 'disabled' : ''}>Approve</button><button class="no" data-ap="${esc(a.approval_id)}" data-d="reject" ${REPLAY || deciding.has(a.approval_id) ? 'disabled' : ''}>Reject</button>${REPLAY ? '<small style="margin:6px 0 0 6px">Decisions are unavailable during recorded playback.</small>' : ''}</div></div>`;
   }).join('');
 }
 $('needs').addEventListener('click', async (e) => {
   const b = e.target.closest('button[data-ap]'); if (!b || b.disabled) return;
   const id = b.dataset.ap; deciding.add(id); paintNeeds();
   try { await api.decideApproval(id, b.dataset.d, 'Decided by the operator in the Command Centre'); }
-  catch (err) { alert(`Could not record the decision: ${err.message}`); }
+  catch (err) { alert(`Could not record the decision: ${userMessage(err)}`); }
   deciding.delete(id); refreshers.approvals();
 });
 bus.on('needs-you', () => refreshers.approvals());
@@ -356,7 +357,7 @@ async function loadChart() {
       if (v == null) continue; const k = Date.parse(t); by.set(k, Math.min(by.has(k) ? by.get(k) : Infinity, v));
     }
     chartData = { start, end, pts: [...by.entries()].filter(([t]) => t <= ms).sort((a, b) => a[0] - b[0]) };
-  } catch (e) { chartData = { start, end, pts: [], err: e.message }; }
+  } catch (e) { chartData = { start, end, pts: [], err: userMessage(e, 'Chart readings are unavailable right now.') }; }
   drawChart();
 }
 function drawChart() {
@@ -511,7 +512,7 @@ $('ask').addEventListener('submit', async (e) => {
   e.preventDefault(); const q = $('q').value.trim(); if (!q) return;
   const k = sel === 'all' ? 'mgr' : sel, name = AGENT_META[k].name, CHAT = chatUrl(k);
   const r = $('reply'); r.style.display = 'block';
-  if (REPLAY) { r.textContent = 'Replay: questions need the live backend and the agents.'; return; }
+  if (REPLAY) { r.textContent = 'Questions are unavailable during recorded playback. Return to the live farm to ask the team.'; return; }
   mine.push({ k, text: q, time: isoLocal(clock.nowMs() || Date.now()) }); $('q').value = ''; paintAgents();
   r.textContent = `Sending to the ${name}…`;
   try {
@@ -525,7 +526,7 @@ $('ask').addEventListener('submit', async (e) => {
       if (t && t.task && ['blocked', 'cancelled'].includes(t.task.state)) { r.textContent = `No reply: ${t.task.state}.`; return; }
     }
     r.textContent = 'No reply yet. It will show here when it comes.';
-  } catch (err) { r.textContent = /404|502|HTTP 5/.test(err.message) ? 'The agents are not connected (agents backend not reachable).' : `Not sent: ${err.message}`; }
+  } catch (err) { r.textContent = /404|502|HTTP 5/.test(err.message) ? 'The agents are unavailable right now. Please try again.' : `Not sent: ${userMessage(err)}`; }
 });
 
 /* ---------------- 3D map ---------------- */
@@ -551,7 +552,7 @@ function paintMap() {
   if (!map3d && Object.keys(store.strings).length) {
     fillD();
     try { map3d = init3d($('map'), D, { tip: $('mtip'), onSelect }); }
-    catch (e) { $('map').insertAdjacentHTML('beforeend', `<p class="empty" style="position:absolute;top:120px;left:22px">3D view unavailable: ${esc(e.message)}</p>`); }
+    catch (e) { $('map').insertAdjacentHTML('beforeend', `<p class="empty" style="position:absolute;top:120px;left:22px">3D view unavailable: ${esc(userMessage(e))}</p>`); }
   }
   if (!map3d) return;
   fillD(); map3d.refresh(true);

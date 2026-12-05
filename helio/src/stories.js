@@ -176,11 +176,11 @@ function bar(story) {
 const hasStart = (d) => (d?.checkpoints || []).some((c) => c.name === START);
 function demoNote() {
   const d = S.demo;
-  if (d === null) return '<p class="st-note">Restart needs the demo supervisor behind the gateway (<code>node scripts/demo-control.mjs</code>). Play and Pause still work.</p>';
+  if (d === null) return '<p class="st-note">Restart is unavailable right now. Play and Pause still work.</p>';
   if (!d) return '';
   if (d.status === 'rewinding') return '<p class="st-note busy">Rewinding the live farm and the agents to 09:45… The page reloads when they are back.</p>';
-  if (d.status === 'failed') return `<p class="st-note bad">The rewind failed: ${esc(d.error)}</p>`;
-  if (!hasStart(d)) return `<p class="st-note">There is no 09:45 checkpoint (<code>${START}</code>) in the supervisor's checkpoint folder, so Restart is off.</p>`;
+  if (d.status === 'failed') return '<p class="st-note bad">The farm could not be restarted. Please try again.</p>';
+  if (!hasStart(d)) return '<p class="st-note">No saved starting point is available for 09:45. Play and Pause still work.</p>';
   return '';
 }
 function menu() {

@@ -16,7 +16,7 @@ export function profileHTML(p) {
   const soul = paragraphs(p.soul && p.soul.text);
   const skills = p.playbooks || [], tools = p.tools || [], facts = ((p.memory && p.memory.facts) || []).filter((f) => f.status !== 'retracted');
   const task = p.current_task;
-  return H4('Who I am') + (soul.length ? soul.map((t) => `<p style="margin:0 0 8px;font-size:13px;line-height:1.5">${esc(t)}</p>`).join('') : '<p class="empty">No SOUL.md.</p>')
+  return H4('Who I am') + (soul.length ? soul.map((t) => `<p style="margin:0 0 8px;font-size:13px;line-height:1.5">${esc(t)}</p>`).join('') : '<p class="empty">No instructions yet.</p>')
     + (task ? H4('Working on') + `<p style="margin:0;font-size:13px">${esc(task.kind)} · ${esc(task.state)}</p>` : '')
     + H4('Skills') + (skills.length ? `<div style="display:flex;flex-wrap:wrap;gap:6px">${skills.map((d) => chip(`${skillName(d)}${skillName(d) !== d.id ? ` (${d.id})` : ''}`)).join('')}</div>` : '<p class="empty">No skills.</p>')
     + H4('Tools') + (tools.length ? `<div style="display:flex;flex-wrap:wrap;gap:6px">${tools.map(chip).join('')}</div>` : '<p class="empty">No tools.</p>')
