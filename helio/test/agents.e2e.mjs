@@ -193,11 +193,14 @@ test("the dashboard's Ask about this opens the agent with the question in the bo
   const page = await browser.newPage({viewport: {width: 1440, height: 900}});
   await page.goto(`${base}/helio.html`);
   await page.locator('#boot').waitFor({state: 'detached', timeout: 15000});
-  await page.evaluate(() => window.postMessage({type: 'vsf:ask-agent', agent: 'pe', text: "What's going on with INV-09.PV07?"}, location.origin));
+  await page.getByRole('button', {name:'Open quick menu'}).click();
+  await page.getByRole('button', {name:'Dashboard', exact:true}).locator('text').first().click();
+  const dashboard = page.frameLocator('#tdash').locator('body');
+  await dashboard.evaluate(() => parent.postMessage({type: 'vsf:ask-agent', agent: 'pe', text: "What's going on with INV-09.PV07?"}, location.origin));
   await page.locator('#agents').waitFor({state: 'visible'});
   assert.equal(await page.inputValue('#agInput'), "What's going on with INV-09.PV07?");
   assert.equal(await page.locator('#agList button[aria-current=true] b').innerText(), 'Platform Engineer');
-  await page.evaluate(() => window.postMessage({type: 'vsf:ask-agent', agent: 'nobody', text: 'x'}, location.origin));
+  await dashboard.evaluate(() => parent.postMessage({type: 'vsf:ask-agent', agent: 'nobody', text: 'x'}, location.origin));
   assert.equal(await page.locator('#agList button[aria-current=true] b').innerText(), 'Platform Engineer');
   await page.close();
 });
