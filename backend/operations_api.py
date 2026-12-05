@@ -2,7 +2,7 @@
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 
@@ -14,7 +14,7 @@ from .supabase_reads import exact as exact_supabase_evidence
 from .demo import FarmReadScope
 from .inspection_import_store import exact as exact_import_artifact
 from .operations_contracts import ChatPage, ChatTask, Identifier, MessageAccepted, MessageCommand
-from .operations_store import ChatError, accept, page
+from .operations_store import ChatError, accept, chat_threads, page
 from .operations_tasks import stop
 from .connector_contracts import AssetID
 from .peer_contracts import AgentID
@@ -79,6 +79,29 @@ def operations_router(path, persona_scope, runtime):
         response.headers["Cache-Control"] = "no-store"
         with connect(path) as db:
             return agent_feed(db, limit, before)
+
+    @router.get("/conversations/{conversation_id}/threads")
+    @router.post("/conversations/{conversation_id}/threads", status_code=201)
+    def threads(conversation_id: Identifier, request: Request, response: Response,
+                scope: Annotated[FarmReadScope, Depends(persona_scope)]) -> list[dict[str, str]]:
+        response.headers["Cache-Control"] = "no-store"
+        create = request.method == "POST"
+        try:
+            with connect(path) as db, db:
+                db.execute("BEGIN IMMEDIATE" if create else "BEGIN")
+                return chat_threads(db, scope, conversation_id, create=create)
+        except ChatError as exc:
+            raise HTTPException(exc.status, str(exc)) from None
+
+    @router.delete("/conversations/{conversation_id}/threads/{thread}")
+    def delete_thread(conversation_id: Identifier, thread: Identifier,
+                      scope: Annotated[FarmReadScope, Depends(persona_scope)]) -> list[dict[str, str]]:
+        try:
+            with connect(path) as db, db:
+                db.execute("BEGIN IMMEDIATE")
+                return chat_threads(db, scope, conversation_id, remove=thread)
+        except ChatError as exc:
+            raise HTTPException(exc.status, str(exc)) from None
 
     @router.get("/conversations/{conversation_id}/messages")
     def get_messages(

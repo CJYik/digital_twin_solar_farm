@@ -122,12 +122,12 @@ test('the agents talk in a group chat with their faces, in plain language, and s
   assert.equal(await first.locator('.st-av svg').count(), 1, 'each message has the agent\'s picture');
   assert.match(await first.locator('header').innerText(), /Platform Engineer/);
   assert.doesNotMatch(await first.locator('h3, ul').first().innerText(), /MPPT|INV-09\.PV07|W\/m²/, 'no equipment IDs in what the audience reads');
-  await page.locator('#stTyping').getByText(/is working/).waitFor({timeout: 15000});
-  assert.equal(await page.locator('#stTyping .st-av svg').count(), 1);
+  await page.locator('.st-work summary').first().waitFor({timeout: 15000});
+  assert.ok(await page.locator('.st-work summary .st-av svg').count() >= 1);
   await page.close();
 });
 
-test('the whole conversation stays in the chat, and each agent\'s own words are one click away', async () => {
+test('the replay shows each message once with its evidence', async () => {
   reset();
   const page = await openStory('dust', {replaySpeed: 20});
   await play(page).click();
@@ -137,12 +137,37 @@ test('the whole conversation stays in the chat, and each agent\'s own words are 
   assert.ok(await items.count() >= 10);
   assert.ok(await chat.locator('li.st-msg h3').count() >= 10, 'every message has a plain title');
   assert.equal(await page.locator('#stTyping').count(), 0, 'nobody is working once the case is closed');
-  await items.first().locator('summary').click();
-  assert.match(await items.first().innerText(), /MPPT|baseline/, "the agent's own words are kept");
+  const pending = chat.locator('.st-evidence').filter({hasText:'The robot finished at 10:44.'});
+  await pending.getByRole('img', {name:/Power as a percentage/}).waitFor({state:'attached'});
+  assert.equal(await pending.locator('.ev-measured').count(), 1);
+  assert.match(await pending.innerText(), /Before cleaning · ≈80%/);
+  assert.match(await pending.innerText(), /Waiting for comparable readings after cleaning/);
+  const recovered = chat.locator('.st-evidence').filter({hasText:'Six consecutive readings confirmed recovery.'});
+  const segments = await recovered.locator('.ev-measured').evaluateAll(lines =>
+    lines.map(line => ['x1','x2','y1'].map(attr => Number(line.getAttribute(attr)))));
+  assert.equal(segments.length, 2);
+  assert.ok(segments[0][1] < segments[1][0], 'the gap around cleaning stays blank');
+  assert.ok(segments[1][2] < segments[0][2], 'verified recovery plots above the earlier reading');
+  assert.match(await recovered.innerText(), /After cleaning · 100%/);
+  assert.equal(await chat.getByText('Their own words', {exact:true}).count(), 0);
   await page.getByRole('button', {name: 'Hide chat'}).click();
   assert.equal(await chat.isVisible(), false, 'the chat can be hidden to show the whole farm');
   await page.getByRole('button', {name: 'Show chat'}).click();
   await chat.waitFor();
+  await page.close();
+});
+
+test('opening or switching a story frames the whole farm', async () => {
+  reset();
+  const page = await openStory('dust');
+  const homes = async () => (await farmGot(page)).filter((m) => m.action === 'focus' && m.on === 'home').length;
+  await farm(page).evaluate(() => new Promise((r) => setTimeout(r, 300)));
+  const first = await homes();
+  assert.ok(first >= 1, 'the story opens on the whole farm');
+  await page.getByRole('button', {name: 'Open quick menu'}).click();
+  await page.getByRole('button', {name: 'Story 2', exact: true}).locator('text').click();
+  await farm(page).evaluate(() => new Promise((r) => setTimeout(r, 300)));
+  assert.ok(await homes() > first, 'and so does switching to another story');
   await page.close();
 });
 
@@ -227,6 +252,23 @@ test('restart failure explains the unavailable action without exposing internal 
   await page.close();
 });
 
+test('live story reset failure keeps the current story and hides internal commands', async () => {
+  reset();
+  const page = await openStory('dust');
+  await page.route('**/demo/state', route => route.fulfill({json:{...demo,interactive:true,run:'prior-run'}}));
+  await page.route('**/demo/rewind', route => route.fulfill({status:500,json:{error:'node scripts/demo-control.mjs: sqlite3.OperationalError'}}));
+  try {
+    await page.getByRole('button',{name:'Open quick menu'}).click();
+    await page.getByRole('button',{name:'Start a story',exact:true}).locator('text').click();
+    await page.getByRole('button',{name:'Story 1 · Dust on six strings',exact:true}).click();
+    const notice = page.locator('#storyNotice');
+    await notice.getByText('The story farm could not be reset. Please try again.',{exact:true}).waitFor();
+    assert.doesNotMatch(await notice.innerText(), /scripts\/|sqlite|\.mjs/);
+    assert.ok(await page.locator('#stIntro').getByRole('heading',{name:'Dust on six strings'}).isVisible());
+    assert.deepEqual(clockCalls,[]);
+  } finally { await page.close(); }
+});
+
 test('offline page offers retry without deployment commands or internal addresses', async () => {
   const page = await browser.newPage();
   await page.route('**/health', route => route.fulfill({status: 503, json: {ok: false}}));
@@ -269,27 +311,30 @@ test('Play all stories plays the two recordings and the rain story back to back,
   const seen = (region, text) => page.waitForFunction(([r, t]) => (document.getElementById(r)?.innerText || '').toLowerCase().includes(t),
     [region, text.toLowerCase()], {polling: 'raf', timeout: 20000});
   await seen('st-r-end', 'Next: Cracked panel');
-  await seen('st-r-caption', 'The panels get a clean');
+  await seen('st-r-caption', 'The drone still finds dirt after the rain');
   await page.getByRole('button', {name: 'Replay again'}).waitFor();
   const events = (await farmGot(page)).filter((m) => m.action === 'event').map((m) => m.ev);
   assert.equal(events[0].incident_id, 'INC-0002');
   assert.ok(events.some((e) => e.type === 'incident.updated' && e.data.status === 'resolved'));
-  assert.equal(events.at(-1).type, 'vendor_ticket.visit');
+  assert.equal(events.at(-1).time.slice(11,16), '13:50');
   assert.deepEqual(clockCalls, []);
   assert.deepEqual(rewinds, []);
   assert.deepEqual(page.errors, []);
   await page.close();
 });
 
-test('the rain story shows the shower, partial recovery and follow-up cleaning', async () => {
+test('rain shows the weather, all three agents and the measured outcome', async () => {
   reset();
   const page = await openStory('rain', {replaySpeed: 6});
-  await page.locator('#stIntro').getByText(/November case/).waitFor();
-  await page.getByRole('button', {name: /Play the story/}).click();
+  await play(page).click();
+  const chat = page.getByRole('region', {name: 'Solar Operations group chat'});
   await page.locator('#story.st-raining').waitFor();
-  await page.getByText('Output only partly recovers', {exact: true}).waitFor();
+  await page.locator('#stEnd').waitFor({timeout: 20000});
   assert.equal(await page.locator('#story.st-raining').count(), 0);
-  await page.getByText('INV-07 still needed cleaning after the rain', {exact: true}).waitFor();
+  for (const agent of ['pe', 'ops', 'mgr']) assert.ok(await chat.locator('.st-msg[data-agent=' + agent + ']').count());
+  await chat.locator('[data-worker="ops"] summary').click();
+  assert.match(await chat.locator('[data-worker="ops"] ul').innerText(), /drone|cleaning/i);
+  assert.match(await chat.locator('figure').allTextContents().then(rows => rows.join(' ')), /620.1 kW/);
   assert.deepEqual(clockCalls, []);
   assert.deepEqual(rewinds, []);
   await page.close();

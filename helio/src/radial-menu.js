@@ -176,7 +176,7 @@ export function mountRadialMenu(items, currentId) {
   dialog.oncancel=e=>{e.preventDefault();close();};
   function bindKeys(doc) {
     doc.addEventListener('keydown',e=>{
-      if(e.isComposing || e.ctrlKey || e.metaKey || e.altKey || e.target?.isContentEditable || e.target?.closest?.('input,textarea,select')) return;
+      if(e.isComposing || e.ctrlKey || e.metaKey || e.altKey || e.target?.isContentEditable || e.target?.closest?.('input,textarea,select,dialog:not(.rm-dialog)')) return;
       const key=e.key.toLowerCase();
       if(e.key===SHORTCUT && !e.shiftKey) {
         e.preventDefault(); e.stopImmediatePropagation();

@@ -1,6 +1,7 @@
 """Give each message of a story replay a plain-language version, for an audience that is not solar engineers.
 
     uv run python scripts/humanize_replay.py helio/src/replays/dust-2026-12-05.json
+    uv run python -m scripts.humanize_replay --story-db PATH/agents.sqlite
 
 For every message an agent said in the recording (its steps, handoffs and approval decisions, without the look-ups
 and status lines), the configured model writes a short title and two or three plain lines. They are stored next to
@@ -13,6 +14,7 @@ from __future__ import annotations
 import copy
 import json
 import re
+import sqlite3
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -26,7 +28,8 @@ Return JSON: {"title": "...", "points": ["...", "..."]}
 - title: what this message means, in at most 8 plain words, like a headline. No IDs.
 - points: 2 or 3 short lines, at most 12 words each, plain English, most important first.
 - Keep the facts that matter to a business reader: percentages, money (write RM, not MYR), times, what was decided and why.
-- Drop equipment IDs (INV-09.PV07, MPPT, T-0002, D-02), units like W/m², and hedging. Say "six panel strings", "the drone", "the cleaning robot".
+- Write "Inverter 9, strings 7–12" for INV-09.PV07–PV12. Explain a string as a group of connected panels when needed.
+- Keep uncertainty, measured versus forecast rain, and exactly who was asked to approve. Omit internal IDs and minor measurements.
 - Never add a fact that is not in the message."""
 
 
@@ -90,7 +93,36 @@ def endpoint_model() -> Callable[[str], Any]:
     return ask
 
 
+def backfill_story(path: Path, model: Callable[[str], Any]) -> None:
+    """Format existing public case notes. Private conversations and source evidence stay untouched."""
+    from backend.vsf.agent_feed import agent_feed
+
+    with sqlite3.connect(f"file:{path}?mode=rw", uri=True) as db:
+        db.row_factory = sqlite3.Row
+        incident = db.execute("SELECT incident FROM story_run LIMIT 1").fetchone()[0]
+        if not incident:
+            return
+        db.execute("CREATE TABLE IF NOT EXISTS story_cards (source TEXT PRIMARY KEY, card TEXT NOT NULL)")
+        before = None
+        while True:
+            batch = agent_feed(db, 200, before)
+            for item in batch.items:
+                if item.incident_id != incident or len(item.text) < 120:
+                    continue
+                if db.execute("SELECT 1 FROM story_cards WHERE source=?", (item.text,)).fetchone():
+                    continue
+                card = checked(model(item.text))
+                db.execute("INSERT OR IGNORE INTO story_cards VALUES (?,?)", (item.text, json.dumps(card)))
+                db.commit()
+            before = batch.next_before
+            if before is None:
+                return
+
+
 def main(argv: list[str]) -> None:
+    if len(argv) == 3 and argv[1] == "--story-db":
+        backfill_story(Path(argv[2]), endpoint_model())
+        return
     if len(argv) != 2:
         raise SystemExit(__doc__)
     path = Path(argv[1])

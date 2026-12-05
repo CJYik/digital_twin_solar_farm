@@ -23,6 +23,7 @@ import { clock, hhmm, dayLabel, tsHHMM, isoLocal, dayStartMs } from '../shared/c
 import { connectEvents, sseState } from '../shared/sse.js';
 import { store, startStore, refreshAll, invState, stringRatio, STATE_LABEL, fmt, agentKey } from '../shared/store.js';
 import { createReplay } from '../shared/replay.js';
+import { createDirector, createShotQueue } from '../shared/director.js';
 import { decisionOf } from '../shared/text.js';
 import { clay } from '../shared/avatar.js';
 import { createWeatherFx, fxFromWeather, sound } from '../shared/weatherfx.js';
@@ -923,16 +924,23 @@ function openCard(a) {
   $('cClose').focus({ preventScroll: true });
   $('hint').classList.add('gone');
 }
-function openInfo(target) {
+function openInfo(target, notify = true) {
+  if (notify && !DASH && parent !== window) {
+    const info = pickToInfo({ [target.kind]: target.id });
+    if (info && target.module) info.module = target.module;
+    parent.postMessage({ type: 'vsf:map-select', info }, location.origin);
+  }
   cardAgent = null; cardInfo = target; homeAnim = null;
-  const p = target.kind === 'emi' ? EMI_POS.clone().setY(5) : target.kind === 'inverter' ? inv(target.id).position.clone().add(new V3(0, 1, 0)) : stringsBox([target.id]).getCenter(new V3());
-  focus = { point: p, t: 0, dist: target.kind === 'emi' ? 16 : 22 };
+  const p = target.kind === 'emi' ? EMI_POS.clone().setY(5) : target.kind === 'inverter' ? inv(target.id).position.clone().add(new V3(0, 1, 0)) : stringsBox(target.scope?.length ? target.scope : [target.id]).getCenter(new V3());
+  const extent = target.scope?.length > 1 ? stringsBox(target.scope).getSize(new V3()).length() : 0;
+  focus = { point: p, t: 0, dist: target.kind === 'emi' ? 16 : Math.max(22, extent * 1.4) };
   card.classList.add('open', 'info'); card.setAttribute('aria-hidden', 'false');
   renderInfo();
   $('hint').classList.add('gone');
 }
-function closeCard() {
+function closeCard(notify = true) {
   if (!cardAgent && !cardInfo) return;
+  if (notify && cardInfo && parent !== window) parent.postMessage({type:'vsf:map-select', info:null}, location.origin);
   cardAgent = null; cardInfo = null; focus = null; homeAnim = { t: 0 };
   card.classList.remove('open', 'info'); card.setAttribute('aria-hidden', 'true');
   selBox.visible = false;
@@ -1022,7 +1030,7 @@ async function renderInfo() {
   $('cAvatar').textContent = 'PV'; $('cName').textContent = t.id; $('cRole').textContent = `String · 22 × 580 W · ${iid}`;
   $('cBlurb').textContent = s.status === 'low' && s.low_since ? `Below baseline since ${tsHHMM(s.low_since)}.` : '';
   $('cStatus').innerHTML = `<span class="pill" style="--p:${tone[1]}"><span></span>${tone[0]}</span><span class="task">${s.comparable === false ? 'Not comparable right now (low light, limit or offline)' : ''}</span>`;
-  selectStrings([t.id]);
+  selectStrings(t.scope?.length ? t.scope : [t.id]);
   const base = `<dl class="kv2">
     <div><dt>Current</dt><dd>${fmt(s.current_a, 2)} A</dd></div><div><dt>Voltage</dt><dd>${fmt(s.voltage_v, 0)} V</dd></div>
     <div><dt>vs peers</dt><dd>${pct(s.peer_ratio)}</dd></div><div><dt>vs own baseline</dt><dd>${pct(s.baseline_ratio)}</dd></div>
@@ -1157,9 +1165,13 @@ function paintHotspot() {
 }
 // zone follows the newest open incident that targets strings
 function paintZone() {
-  const inc = (store.incidents || []).filter((i) => (i.targets || []).some((t) => /\.PV\d+$/.test(normId(t)))).slice(-1)[0];
+  const cases = (store.incidents || []).filter((i) => (i.targets || []).some((t) => /\.PV\d+$/.test(normId(t))));
+  const inc = !store.replaying && mapSelection?.incidentId
+    ? {targets: mapSelection.targets || [], status: mapSelection.status}
+    : cases.at(-1);
   if (!inc) { if (!zoneHold) { zone.visible = false; zoneEl.hidden = true; } return; }
-  const ids = inc.targets.map(normId);
+  const ids = inc.targets.map(normId).filter(id => parseStr(id));
+  if (!ids.length) { zone.visible = false; zoneEl.hidden = true; return; }
   placeZone(ids);
   const ratios = ids.map((id) => { const ps = parseStr(id); return ((store.strings[invId(ps.inv)] || []).find((s) => s.string_id === id) || {}).baseline_ratio; }).filter((x) => x != null);
   const avg = ratios.length ? ratios.reduce((a, b) => a + b, 0) / ratios.length : null;
@@ -1522,20 +1534,72 @@ const replay = createReplay({
   onStart: () => { replayPace = 3; resetScene(); },
   onStop: () => { replayPace = 1; resetScene(); clock.sync(); refreshAll(); },
 });
+// the director: during a replay the camera follows whoever the story is about at that moment
+const director = createDirector();
+// wide enough that the rows, roads and buildings around the subject stay in view
+const SHOT_DIST = { agent: 52, drone: 60, robot: 52, technician: 52 };
+function film(shot) {
+  document.body.dataset.shot = shot.on === 'agent' ? shot.id : shot.on; // what the camera is on, for tests
+  if (shot.on === 'home') { if (cardAgent || cardInfo) closeCard(shot.notify === true); else { focus = null; homeAnim = { t: 0 }; } return; } // the whole farm
+  if (shot.on === 'issue') {
+    // the outlined strings, or the hot panel
+    const at = zone.visible ? zoneAnchor.clone() : hotspot.visible ? hotspot.position.clone() : null;
+    if (at) { focus = { point: at, t: 0, dist: zone.visible ? 56 : 48 }; homeAnim = null; }
+    return;
+  }
+  const subject = shot.on === 'drone' ? { root: drone } : shot.on === 'robot' ? { root: robot }
+    : shot.on === 'technician' ? (tech.a && tech.a.char) : shot.on === 'agent' ? AGENTS[shot.id] : null;
+  if (subject && subject.root) { focus = { agent: subject, t: 0, dist: SHOT_DIST[shot.on] }; homeAnim = null; }
+}
+const shots = createShotQueue({ film });
+const followButton = $('cameraFollow');
+function syncCameraControls() {
+  followButton.hidden = !store.replaying;
+  followButton.setAttribute('aria-pressed', String(shots.following));
+}
+function takeCamera() {
+  focus = null;
+  homeAnim = null;
+  intro = null;
+  if (store.replaying) {
+    shots.pause();
+    syncCameraControls();
+  }
+}
+function zoomCamera(factor) {
+  takeCamera();
+  const offset = camera.position.clone().sub(controls.target);
+  offset.setLength(THREE.MathUtils.clamp(offset.length() * factor, controls.minDistance, controls.maxDistance));
+  camera.position.copy(controls.target).add(offset);
+  controls.update();
+}
+$('cameraOut').onclick = () => zoomCamera(1.5);
+$('cameraIn').onclick = () => zoomCamera(1 / 1.5);
+$('cameraHome').onclick = () => { takeCamera(); film({ on: 'home', notify: true }); };
+followButton.onclick = () => {
+  if (shots.following) takeCamera();
+  else { shots.resume(); syncCameraControls(); }
+};
+controls.addEventListener('start', takeCamera);
 addEventListener('message', (e) => {
   const m = e.data;
   if (e.origin !== location.origin || e.source !== parent || !m || m.type !== 'vsf:replay') return;
   if (m.action === 'hello') parent.postMessage({ type: 'vsf:replay-ready' }, location.origin);
   else if (m.action === 'focus') {
-    // the camera flies to the outlined strings, or back to the whole farm
-    const at = zone.visible ? zoneAnchor.clone() : hotspot.visible ? hotspot.position.clone() : null;
-    if (m.on === 'issue' && at) { focus = { point: at, t: 0, dist: zone.visible ? 32 : 18 }; homeAnim = null; }
-    else if (m.on === 'home') { focus = null; homeAnim = { t: 0 }; }
+    // Helio's chapters: the end pulls back wide once the last shot has held; the director already films the problem
+    if (m.on === 'home' && !store.replaying) shots.now({ on: 'home' });
+    else if (m.on === 'home') { const wait = director.remaining(); director.end(); shots.after(wait * 1000, { on: 'home' }); }
+    else if (m.on === 'issue' && !director.filming) shots.now({ on: 'issue' });
   }
-  else if (m.action === 'start') replay.start();
-  else if (m.action === 'event') replay.event(m.ev);
-  else if (m.action === 'stop') replay.stop();
+  else if (m.action === 'start') { director.reset(); shots.reset(); replay.start(); syncCameraControls(); shots.now({ on: 'home' }); }
+  else if (m.action === 'event') {
+    replay.event(m.ev);
+    const shot = director.take(m.ev);
+    if (shot) shots.later(shot); // after the farm has drawn the event (zone, drone, technician)
+  }
+  else if (m.action === 'stop') { director.reset(); shots.reset(); replay.stop(); syncCameraControls(); shots.now({ on: 'home' }); }
 });
+setInterval(() => { const shot = director.tick(); if (shot) shots.now(shot); }, 250); // a shot that waited its turn
 parent.postMessage({ type: 'vsf:replay-ready' }, location.origin);
 
 
@@ -1613,14 +1677,20 @@ function heatColor(r) {
   if (r >= 0.85) return c.copy(HEAT_MID).lerp(HEAT_OK, Math.min(1, (r - 0.85) / 0.15));
   return c.copy(HEAT_LOW).lerp(HEAT_MID, Math.max(0, (r - 0.6) / 0.25));
 }
-function dashPick(p) {
+let mapSelection = null, shellFarmTime = null;
+function dashPick(p, info = null, silent = false) {
+  mapSelection = info;
   // the camera goes there; the dashboard shows the details
-  if (p && p.string) openInfo({ kind: 'string', id: p.string });
-  else if (p && p.inverter) openInfo({ kind: 'inverter', id: p.inverter });
-  else if (p && p.emi) openInfo({ kind: 'emi', id: 'EMI-01' });
-  else if (p && (p.ess || p.meter)) { const c = dashChips.find((x) => x.el.classList.contains(p.ess ? 'ess' : 'grid')); focus = { point: c.p.clone(), t: 0, dist: 18 }; homeAnim = null; }
-  else closeCard();
-  parent.postMessage({ type: 'vsf:map-select', info: pickToInfo(p) }, location.origin);
+  if (p && p.string) openInfo({ kind: 'string', id: p.string, module: info?.module,
+    scope: info?.targets?.map(t => t.replace(/\.M\d+$/, '')).filter(t => parseStr(t)) }, false);
+  else if (p && p.inverter) openInfo({ kind: 'inverter', id: p.inverter }, false);
+  else if (p && p.emi) openInfo({ kind: 'emi', id: 'EMI-01' }, false);
+  else if (p && (p.ess || p.meter)) {
+    const point = p.ess ? new V3(-16.5, 4.5, 23) : new V3(-42, 7.6, 23);
+    closeCard(false); focus = { point, t: 0, dist: 18 }; homeAnim = null;
+  }
+  else closeCard(false);
+  if (!silent) parent.postMessage({ type: 'vsf:map-select', info: pickToInfo(p) }, location.origin);
 }
 if (DASH) {
   document.body.classList.add('dash');
@@ -1646,16 +1716,28 @@ body.dash .site{display:none!important}
   };
   for (const k of ['telemetry', 'emi', 'ess', 'meter', 'inverters']) bus.on('store:' + k, paint);
   paint();
+}
+if (!DASH && parent !== window) {
+  const ask = document.createElement('button');
+  ask.type = 'button'; ask.textContent = 'Ask about this'; ask.className = 'ib';
+  ask.addEventListener('click', () => parent.postMessage({type:'vsf:ask-agent'}, location.origin));
+  $('cInfo').after(ask);
+  const style = document.createElement('style');
+  style.textContent = '#card:not(.info) #cInfo + button{display:none}';
+  document.head.append(style);
+}
+if (DASH || parent !== window) {
   addEventListener('message', (e) => {
     const m = e.data;
     if (e.origin !== location.origin || e.source !== parent || !m || m.type !== 'vsf:map') return;
+    if (Number.isFinite(m.farmTime)) shellFarmTime = m.farmTime;
     if (m.mode) { mapMode = m.mode === 'heat' ? 'heat' : 'panel'; paintStrings(); }
     if (m.focus === 'all') { cardAgent = null; cardInfo = null; card.classList.remove('open', 'info'); focus = null; homeAnim = { t: 0 }; }
     if (m.focus === 'issue') {
       const at = zone.visible ? zoneAnchor.clone() : hotspot.visible ? hotspot.position.clone() : null;
       if (at) { focus = { point: at, t: 0, dist: 30 }; homeAnim = null; }
     }
-    if (m.select) dashPick(infoToPick(m.select));
+    if ('select' in m) dashPick(infoToPick(m.select), m.select, !!m.silent);
     if (m.clear) closeCard();
   });
   parent.postMessage({ type: 'vsf:map-ready' }, location.origin);
@@ -1683,7 +1765,7 @@ canvas.addEventListener('pointerdown', (e) => { down = [e.clientX, e.clientY]; }
 canvas.addEventListener('pointerup', (e) => {
   if (!down) return;
   const moved = Math.hypot(e.clientX - down[0], e.clientY - down[1]); down = null;
-  if (moved > 6) return;
+  if (moved > 6 || document.body.classList.contains('story')) return;
   const p = pick(e);
   if (DASH && !(p && p.agent)) return dashPick(p);
   if (!p) closeCard();
@@ -1718,7 +1800,7 @@ const hoverPicker = createHoverPicker({
 canvas.addEventListener('pointermove', e => hoverPicker.move(e));
 canvas.addEventListener('pointerleave', () => hoverPicker.leave());
 canvas.addEventListener('pointercancel', () => hoverPicker.end());
-controls.addEventListener('start', () => { homeAnim = null; intro = null; hoverPicker.start(); });
+controls.addEventListener('start', () => hoverPicker.start());
 controls.addEventListener('end', () => hoverPicker.end());
 
 /* ---------------- camera focus ---------------- */
@@ -1938,6 +2020,24 @@ const caseMode = window.__INV09_STANDALONE === true || new URLSearchParams(locat
 let advanceCase = null;
 let lastClock = '', lastKw = '';
 let lastNow = performance.now();
+// Agent tags have already been projected and separated by declutter(). Reserve that space first.
+function placeMapLabel(el, point, occupied, canShift = false) {
+  place(el, point);
+  if (el.style.visibility === 'hidden' || !el._w || !el._h) return;
+  if (Math.abs(proj.x) > 1 || Math.abs(proj.y) > 1) { el.style.visibility = 'hidden'; return; }
+  const near = occupied.filter(other => Math.abs(el._x - other._x) < (el._w + other._w) / 2 + 4);
+  const fits = y => y - el._h >= 0 && y <= innerHeight &&
+    near.every(other => y <= other._y - other._h - 4 || y - el._h >= other._y + 4);
+  if (!fits(el._y)) {
+    // Keep GRID/ESS/weather buttons reachable beside their anchors. Omit crowded secondary labels.
+    const candidates = canShift ? near.flatMap(other => [other._y + el._h + 4, other._y - other._h - 4]) : [];
+    const y = candidates.filter(fits).sort((a,b) => Math.abs(a - el._y) - Math.abs(b - el._y))[0];
+    if (y === undefined) { el.style.visibility = 'hidden'; return; }
+    el._y = y;
+    el.style.transform = `translate(${el._x}px, ${y}px) translate(-50%, -100%)`;
+  }
+  occupied.push(el);
+}
 const frameProbe = createFrameProbe(new URLSearchParams(location.search).has('perf'), () => {
   const gl = renderer.getContext(), debug = gl.getExtension('WEBGL_debug_renderer_info');
   return { gpu: debug ? gl.getParameter(debug.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER),
@@ -1982,15 +2082,27 @@ function frame() {
 
   for (const a of agents) place(a.tagEl, tmp.copy(a.root.position).add(new V3(0, 3.3, 0)));
   declutter();
-  for (const s of siteLabels) place(s.el, s.p);
-  for (const L of invLabels) if (!L.el.hidden) place(L.el, L.p);
-  for (const c of dashChips) place(c.el, c.p);
+  const occupied = agents.map(a => a.tagEl).filter(el => el.style.visibility !== 'hidden');
+  if (DASH) {
+    const showInverters = controls.getDistance() < 70;
+    for (const c of dashChips) {
+      const hide = !!c.id && !showInverters;
+      if (c.el.hidden !== hide) c.el.hidden = hide;
+      if (!c.el.hidden) placeMapLabel(c.el, c.p, occupied, !c.id);
+    }
+  } else {
+    for (const L of invLabels) if (!L.el.hidden) placeMapLabel(L.el, L.p, occupied);
+    for (const s of siteLabels) placeMapLabel(s.el, s.p, occupied);
+  }
   if (!zoneEl.hidden) place(zoneEl, zoneAnchor);
   if (!hotEl.hidden) place(hotEl, tmp.copy(hotspot.position).add(new V3(0, 1.4, 0)));
   if (!crewEl.hidden && tech.anchor) place(crewEl, tech.anchor);
-  const ms = clock.nowMs();
+  const ms = shellFarmTime ?? clock.nowMs();
   const cs = ms == null ? 'connecting…' : `${dayLabel(ms)} · ${hhmm(ms)}`;
-  if (cs !== lastClock) { $('clock').textContent = cs; lastClock = cs; }
+  const label = [cs, mapSelection?.incidentId, mapSelection?.status].filter(Boolean).join(' · ');
+  if (label !== lastClock) {
+    $('clock').textContent = label; lastClock = label;
+  }
   const ac = store.realtime && store.realtime.ac_power_kw;
   const kw = ac == null ? '— kW' : Math.round(ac).toLocaleString('en-US') + ' kW';
   if (kw !== lastKw) { $('kw').textContent = kw; lastKw = kw; }

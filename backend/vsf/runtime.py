@@ -33,6 +33,7 @@ from .gateway import VsfGateway
 from .inbox import InboxItem, Wakeup, claim_key, finish
 from .prompts import build_instructions, wake_message
 from .skills import latest_recovery, skill_for
+from .story_run import StoryRun
 
 logger = logging.getLogger(__name__)
 
@@ -147,10 +148,11 @@ def default_provider(limits: PlatformLimits) -> AsyncOpenAI | None:
 
 class RoleRuntime:
     def __init__(self, db_path: Path, settings: VsfSettings, agent_id: str, *, provider: AsyncOpenAI | None = None,
-                 limits: PlatformLimits | None = None, clock_hold: ClockHold | None = None):
+                 limits: PlatformLimits | None = None, clock_hold: ClockHold | None = None, story: StoryRun | None = None):
         self.db_path = db_path
         self.settings = settings
         self.agent_id = agent_id
+        self.story = story
         # One hold per process: VsfService shares it between the role runtimes.
         self.clock_hold = clock_hold or ClockHold(settings)
         self.role: Role = AGENT_ROLES[agent_id]
@@ -192,6 +194,15 @@ class RoleRuntime:
 
     def _claim(self) -> list[InboxItem]:
         with connect(self.db_path) as db:
+            if self.story:
+                state = self.story.state()
+                if state["phase"] != "running" or not state["incident"]:
+                    return []
+                if self.role != "mgr" and db.execute(
+                    "SELECT 1 FROM vsf_inbox WHERE reason='operator.start' AND state!='done'"
+                ).fetchone():
+                    return []
+                return claim_key(db, self.role, state["incident"])
             return claim_key(db, self.role)
 
     async def _status(self, client: VsfClient, status: str, incident_id: str | None) -> None:
@@ -251,6 +262,17 @@ class RoleRuntime:
             with connect(self.db_path) as db:
                 scenario = skill_for(self.agent_id, incident, wakes, recovery=latest_recovery(db, incident_id))
                 return build_instructions(db, self.agent_id, incident, wakes, skill=scenario)
+        message = wake_message(incident_id, wakes, incident)
+        if self.story:
+            message += ("\nThis is the operational case run, authorized by the operator's investigation request. "
+                        "Execute the next appropriate step using the available platform tools and the scenario "
+                        "procedure. A handoff to inspect authorizes routine inspection. The platform routes paid "
+                        "work for approval. Leave human decisions pending. If waiting for time or new readings, "
+                        "schedule a recheck. Record the outcome and next owner in the incident timeline.")
+        if self.story and any(w.reason == "operator.start" for w in wakes):
+            message += ("\nThe operator has started this investigation: " + self.story.state()["prompt"]
+                        + "\nCoordinate the case now. Use handoff to delegate diagnosis and field investigation to pe "
+                        "on this incident before finishing. Record important findings and decisions on its timeline.")
         assert self.provider is not None
         async with VsfGateway(trace, self.settings, self.role, mode="case", guards=self.guards,
                               idempotency_prefix=key_prefix) as gateway:
@@ -262,13 +284,15 @@ class RoleRuntime:
                     reasoning=Reasoning(effort=cast(ReasoningEffort, trace.limits.effort)), extra_body={"service_tier": trace.limits.tier}),
             )
             result = Runner.run_streamed(
-                agent, [{"role": "user", "content": wake_message(incident_id, wakes, incident)}],
+                agent, [{"role": "user", "content": message}],
                 max_turns=self.limits.root_turns, run_config=RunConfig(
                     tracing_disabled=True, trace_include_sensitive_data=False,
                     call_model_input_filter=compaction_filter(self.limits.input_budget, trace.run_id)))
             try:
                 async for _event in result.stream_events():
                     trace.check_time()
+                if self.story and isinstance(result.final_output, str) and result.final_output.strip():
+                    await asyncio.to_thread(self.story.record_reply, trace.run_id, self.role, result.final_output.strip())
             finally:
                 result.cancel()
 
@@ -284,6 +308,7 @@ class VsfService:
         self.provider = provider if provider is not None else default_provider(self.limits)
         self.clock_hold = ClockHold(settings)
         self.farm_clock = FarmClock()
+        self.story: StoryRun | None = None
 
     async def run(self) -> None:
         from .events import EventPump
@@ -305,7 +330,7 @@ class VsfService:
                                            on_commit=apply_event).run(stop))
                 for agent_id in AGENT_ROLES:
                     runtime = RoleRuntime(self.db_path, self.settings, agent_id, provider=self.provider, limits=self.limits,
-                                          clock_hold=self.clock_hold)
+                                          clock_hold=self.clock_hold, story=self.story)
                     tasks.create_task(runtime.run(stop))
         finally:
             stop.set()

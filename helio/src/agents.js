@@ -4,9 +4,45 @@
 // Agent text is shown as text: it is escaped before the few formatting marks (bold, bullets, record IDs) are applied.
 import CSS from './agents.css';
 import {userMessage} from '../../command-centre/src/shared/uiText.js';
+import {reportMarkup} from './report.js';
 import {clay} from './avatar.js';
 import {KEY, mentionsFor, timeline, workItems} from './group.js';
+import {RUN_TITLES} from './story-control.js';
+import {displayNames, updateParts} from './plain-language.js';
+import {selectionLabel} from '../../command-centre/src/shared/mapLink.js';
+import {storyFeed} from './story.js';
+import {storyCardBody} from './story-evidence.js';
+import {storyEvidenceReader} from './live-story-evidence.js';
 
+let storyRun = null;
+let storyDisconnected = false;
+let sendingStoryStart = false;
+let readEvidence;
+let figures = new Map();
+function updateStory(run) {
+  storyRun = run;
+  readEvidence(run).then(loaded => {
+    if (storyRun !== run) return;
+    figures = loaded;
+    if (loaded.size && $('agLog') && S.who === 'group') renderGroup();
+  });
+}
+export function enableStoryChat(run) {
+  readEvidence = storyEvidenceReader();
+  updateStory(run);
+}
+async function readStory() {
+  const run = await json('/agent/story', {signal:AbortSignal.timeout(8000)});
+  if (run.id !== storyRun.id) { location.reload(); return; }
+  updateStory(run);
+}
+
+let activeCase = null, farmTime = null;
+export function setAgentContext(info, ms) {
+  activeCase = info; farmTime = ms;
+  const label = document.getElementById('agCaseContext');
+  if (label) label.textContent = [ms == null ? '' : time(ms), selectionLabel(info)].filter(Boolean).join(' · ');
+}
 export const AGENTS = [
   {key: 'mgr', name: 'Farm Manager', role: 'Coordinator · approvals and case closure', color: '#7c5ce0',
     asks: ['What did you approve today?', 'What are you waiting on?', 'What is it costing us?'],
@@ -37,7 +73,7 @@ const nameOf = (key) => agent(key)?.name || 'An agent';
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const time = (iso) => iso ? new Date(iso).toLocaleTimeString('en-GB', {timeZone: 'Asia/Kuala_Lumpur', hour: '2-digit', minute: '2-digit'}) : '';
 const oneLine = (s, n = 90) => { const t = String(s || '').replace(/\s+/g, ' ').replace(/\*\*/g, '').trim(); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
-const ID = /\b(?:INC|T|APR|VT|ISO|CMD|RPT|ALM|ANO)-\d{3,}\b|\bINV-\d{2}(?:\.PV\d{2}(?:\.M\d{2})?)?\b/g;
+const ID = /\b(?:INC|T|APR|VT|ISO|CMD|RPT|ALM|ANO)-\d{3,}\b|\b(?:ESS|EMI|METER)-01\b|\bINV-\d{2}(?:[. ]PV\d{2}(?:\.M\d{2})?)?\b/g;
 
 const ICONS = {
   shield: '<path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"/>',
@@ -63,6 +99,8 @@ const ICONS = {
   bolt: '<path d="M13 3L5 14h6l-1 7 8-11h-6z"/>',
   camera: '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>', x: '<path d="M6 6l12 12M18 6L6 18"/>',
   cpu: '<rect x="7" y="7" width="10" height="10" rx="2"/><path d="M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"/>',
+  trash: '<path d="M4 6h16M9 6V4h6v2M6 6l1 14h10l1-14M10 10v6M14 10v6"/>',
+  panels: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/>',
   chev: '<path d="M9 6l6 6-6 6"/>', back: '<path d="M15 6l-6 6 6 6"/>',
 };
 const icon = (k, cls = 'ag-ic') => `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[k]}</svg>`;
@@ -77,6 +115,40 @@ const playbookName = (id) => { const t = String(id).replace(/^scenario:/, '').re
 // The agents cite what they read as evidence ids (chat_<hex>:read:<n>): shown as a small source chip.
 const EVIDENCE = /^[a-z]+_[0-9a-f]{8,}:[a-z_]+:\d+$/;
 const EVIDENCE_ANY = /\b[a-z]+_[0-9a-f]{8,}:[a-z_]+:(\d+)\b/g;
+const inline = (s) => esc(s)
+    .replace(/`([^`]+)`/g, (m, code) => EVIDENCE.test(code) ? code : `<code>${code}</code>`)
+    .replace(EVIDENCE_ANY, (id, n) => `<span class="ag-src" title="${id}">source ${n}</span>`)
+    .replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(ID, (id) => /^(INC|INV|EMI|ESS|METER)-/.test(id)
+      ? `<button type="button" class="ag-id" data-case-ref="${id.replace(' ', '.')}" title="Open ${id}">${id}</button>`
+      : `<span class="ag-id">${id}</span>`);
+const friendly = (s) => esc(displayNames(s));
+function plainUpdate(raw, label, saved = storyRun?.cards?.[raw], chart) {
+  const refs = [...new Set(String(raw).match(ID) || [])].filter(id =>
+    /^(INC|INV)-/.test(id) && displayNames(id) !== id);
+  const links = refs.map(id => `<button type="button" class="ag-id" data-case-ref="${esc(id.replace(' ', '.'))}">${esc(displayNames(id))}</button>`).join(' ');
+  const report = reportMarkup(raw || '', s => inline(displayNames(s)),
+    code => EVIDENCE.test(code) ? inline(code) : `<code>${esc(code)}</code>`);
+  if (report) return report + links;
+  if (!saved && !chart && !label && raw && !raw.includes('\n')) {
+    return `<p>${inline(displayNames(raw))}</p>${links}`;
+  }
+  const card = saved && Array.isArray(saved.points) ? saved : updateParts(raw, label);
+  return `<div class="ag-summary">${storyCardBody({...card, chart:saved?.chart || chart}, s => inline(displayNames(s)), esc, true)}${links}</div>`;
+}
+// A background poll should leave open transcripts and working notes where the operator put them.
+function showLog(log, markup) {
+  if (log._markup === markup) return;
+  const key = d => d.dataset.activity || d.dataset.who + d.dataset.at;
+  const focused = document.activeElement?.closest('details[data-activity] > summary');
+  const focusedId = focused && log.contains(focused) ? focused.parentElement.dataset.activity : null;
+  const states = new Map([...log.querySelectorAll('details')].map(d => [key(d), d.open]));
+  log.innerHTML = markup;
+  log._markup = markup;
+  for (const d of log.querySelectorAll('details')) {
+    if (states.has(key(d))) d.open = states.get(key(d));
+    if (focusedId && d.dataset.activity === focusedId) d.querySelector('summary').focus({preventScroll:true});
+  }
+}
 // escaped text → paragraphs, bullet lists, **bold** and record-ID chips
 export function rich(text) {
   const blocks = [];
@@ -89,10 +161,6 @@ export function rich(text) {
     if (line.trim()) blocks.push({p: line});
   }
   if (list) blocks.push({list});
-  const inline = (s) => esc(s)
-    .replace(/`([^`]+)`/g, (m, code) => EVIDENCE.test(code) ? code : `<code>${code}</code>`)
-    .replace(EVIDENCE_ANY, (id, n) => `<span class="ag-src" title="${id}">source ${n}</span>`)
-    .replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(ID, (id) => `<span class="ag-id">${id}</span>`);
   return blocks.map((b) => b.list ? `<ul>${b.list.map((i) => `<li>${inline(i)}</li>`).join('')}</ul>` : `<p>${inline(b.p)}</p>`).join('');
 }
 
@@ -108,14 +176,131 @@ async function json(url, options) {
   }
   return body;
 }
-const chatUrl = (key, q = '') => `/agent/chat/${key}/messages${q}`;
+const threadKey = key => `helio.thread.${storyRun?.id || 'live'}.${key}`;
+const activeThread = key => sessionStorage.getItem(threadKey(key)) || '';
+function chatUrl(key, q = '') {
+  const params = new URLSearchParams(q), thread = activeThread(key);
+  if (thread) params.set('thread', thread);
+  return `/agent/chat/${key}/messages${params.size ? '?' + params : ''}`;
+}
 
 async function loadChat(key) {
-  const d = S.data[key] ||= {};
+  const d = S.data[key] ||= {}, thread = activeThread(key);
   try {
     const page = await json(chatUrl(key, '?limit=30'));
+    if (thread !== activeThread(key)) return;
     d.turns = page.turns || []; d.epoch = page.context_epoch; d.chatError = null;
-  } catch (e) { d.chatError = userMessage(e, 'The conversation is unavailable right now. Please try again.'); d.turns ||= []; }
+  } catch (e) {
+    if (thread !== activeThread(key)) return;
+    if (thread && e.status === 404) {
+      d.turns = [];
+      await loadThreads(key);
+    }
+    if (thread === activeThread(key)) { d.chatError = userMessage(e, 'The conversation is unavailable right now. Please try again.'); d.turns ||= []; }
+  }
+}
+// Closing a tab only hides it from the strip. The conversation stays in the server's history.
+const openTabs = new Map();
+function threadChoices(key) {
+  return (S.data[key]?.threads || [{id:'',label:'Original conversation'}]).map(t => ({
+    id:t.id.split('--')[1] || '', label:t.id.includes('--') ? t.label : nameOf(key),
+  }));
+}
+function renderPicker() {
+  const key = S.who, query = $('agSearch').value.trim().toLowerCase();
+  const matches = text => text.toLowerCase().includes(query);
+  const rows = threadChoices(key).filter(t => matches(t.label)).map(t =>
+    `<div class="ag-history-row"><button type="button" data-thread="${esc(t.id)}">${icon('book')}${esc(t.label)}</button>
+      ${t.id ? `<button type="button" data-delete-thread="${esc(t.id)}" aria-label="Delete ${esc(t.label)}" title="Delete from your history">${icon('trash')}</button>` : ''}</div>`);
+  const agents = [GROUP,...AGENTS].filter(a => a.key !== key && matches(a.name)).map(a =>
+    `<button type="button" data-pick-agent="${a.key}">${face(a.key,20)}${esc(a.name)}</button>`);
+  const markup = [...rows,...agents].join('');
+  if ($('agMatches')._markup !== markup) {
+    $('agMatches').innerHTML = markup || '<p>No matching conversations or agents.</p>';
+    $('agMatches')._markup = markup;
+  }
+  $('agNewThread').textContent = 'New thread in ' + nameOf(key);
+}
+function renderThreadControls() {
+  const key = S.who, active = activeThread(key);
+  const tabId = key + ':' + active;
+  openTabs.set(tabId, {key, id:active});
+  const markup = [...openTabs].map(([tab, {key:owner, id}]) => {
+    const title = threadChoices(owner).find(t => t.id === id)?.label || 'Conversation';
+    return `<div class="ag-thread-tab" data-active="${tab === tabId}">
+      <button type="button" data-thread="${esc(id)}" data-owner="${owner}" aria-pressed="${tab === tabId}">${face(owner,20)}<span>${esc(title)}</span></button>
+      ${openTabs.size > 1 ? `<button type="button" data-close-thread="${esc(tab)}" aria-label="Close ${esc(title)} tab">×</button>` : ''}</div>`;
+  }).join('');
+  if ($('agTabs')._markup !== markup) {
+    $('agTabs').innerHTML = markup; $('agTabs')._markup = markup;
+    $('agTabs').querySelector('[aria-pressed=true]')?.scrollIntoView({block:'nearest',inline:'nearest'});
+  }
+  const busy = S.sending || !!S.data[key]?.creating;
+  $('agTabs').disabled = $('agNewThread').disabled = $('agPickerToggle').disabled = busy;
+  renderPicker();
+}
+function showPicker(open) {
+  $('agPicker').hidden = !open;
+  $('agPickerToggle').setAttribute('aria-expanded',String(open));
+  if (open) {
+    const header = $('agPickerToggle').closest('header').getBoundingClientRect();
+    const offset = $('agPickerToggle').getBoundingClientRect().left - header.left;
+    $('agPicker').style.setProperty('--picker-left', Math.max(8,Math.min(offset,header.width - 328)) + 'px');
+    $('agSearch').value = ''; renderPicker(); $('agSearch').focus();
+  }
+}
+function showMobileChat() {
+  if (matchMedia('(max-width:1180px)').matches && $('agents').classList.contains('ag-panels-open')) $('agPanels').click();
+}
+async function activateTab(key, thread) {
+  if (key === S.who) return chooseThread(key, thread);
+  // Update the destination before selecting it so its previous conversation never flashes.
+  if (activeThread(key) !== thread) {
+    sessionStorage.setItem(threadKey(key), thread);
+    Object.assign(S.data[key] ||= {}, {turns:[], epoch:null, chatError:null, sendError:null});
+  }
+  return select(key);
+}
+async function chooseThread(key, thread) {
+  const d = S.data[key] ||= {}, old = activeThread(key);
+  if (old === thread) return;
+  if (S.who === key) {
+    (d.drafts ||= {})[old] = $('agInput').value;
+    $('agInput').value = d.drafts[thread] || '';
+  }
+  sessionStorage.setItem(threadKey(key), thread);
+  Object.assign(d, {turns:[], epoch:null, chatError:null, sendError:null});
+  if (S.who === key) renderAll();
+  await loadChat(key);
+  if (S.who === key) renderAll();
+}
+async function loadThreads(key, {create = false, remove = ''} = {}) {
+  const d = S.data[key] ||= {};
+  const changing = create || !!remove;
+  if (d.creating || (changing && S.sending)) return;
+  const revision = d.threadRevision = (d.threadRevision || 0) + 1;
+  d.creating = changing;
+  if (S.who === key) renderThreadControls();
+  try {
+    const path = `/agent/chat/${key}/threads`;
+    const rows = remove ? await json(path + '?thread=' + encodeURIComponent(remove), {method:'DELETE'})
+      : await json(path, create ? {method:'POST'} : {});
+    if (revision !== d.threadRevision || !Array.isArray(rows)) return;
+    d.threads = rows;
+    const available = new Set(threadChoices(key).map(t => t.id));
+    for (const [tab, item] of openTabs) {
+      if (item.key === key && !available.has(item.id)) openTabs.delete(tab);
+    }
+    const thread = activeThread(key);
+    if (create) await chooseThread(key, rows.at(-1).id.split('--')[1]);
+    else if (thread && !available.has(thread)) await chooseThread(key, '');
+    if (remove && d.drafts) delete d.drafts[remove];
+  } catch (err) {
+    if (changing) d.sendError = userMessage(err, 'The conversation could not be updated. Please try again.');
+  } finally {
+    if (revision === d.threadRevision) d.creating = false;
+    if (S.who === key) renderChat();
+  }
 }
 async function loadProfile(key) {
   const d = S.data[key] ||= {};
@@ -123,14 +308,14 @@ async function loadProfile(key) {
 }
 async function loadRuns(key) {
   const d = S.data[key] ||= {};
-  try { d.runs = (await json(`/agent/runs/${key}?limit=20`)).runs || []; d.runsError = null; } catch (e) {
+  try { d.runs = (await json(`/agent/runs/${key}?limit=20`, {signal:AbortSignal.timeout(8000)})).runs || []; d.runsError = null; } catch (e) {
     d.runsError = userMessage(e, 'Activity history is unavailable right now.');
   }
 }
 
 async function loadIncidents() {
   const d = S.data.group ||= {};
-  try { d.incidents = (await json('/api/v1/incidents?limit=50')).data?.items || []; } catch { d.incidents ||= []; }
+  try { d.incidents = (await json('/api/v1/incidents?limit=50', {signal:AbortSignal.timeout(8000)})).data?.items || []; } catch { d.incidents ||= []; }
 }
 // SOUL.md, MEMORY.md and tool permissions: one editable revision per agent (PATCH /agent/settings/<key>).
 // The draft lives here, so a re-render or a move between Settings pages never loses an edit.
@@ -199,17 +384,29 @@ const patchConnector = (c, edit) => json(`/agent/connectors/${c.id}`, {method: '
 const testConnector = (c) => json(`/agent/connectors/${c.id}/test?config_revision=${c.configuration_revision}`, {method: 'POST'});
 async function loadFeed() {
   const d = S.data.group ||= {};
-  try { d.feed = (await json('/agent/feed?limit=200')).items || []; d.feedError = null; } catch (e) {
+  try { d.feed = (await json('/agent/feed?limit=200', {signal:AbortSignal.timeout(8000)})).items || []; d.feedError = null; } catch (e) {
     d.feedError = userMessage(e, 'Team activity is unavailable right now. You can still use the conversation.');
   }
 }
 
 function msgId() { return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join(''); }
 
+async function startStoryInvestigation() {
+  if (storyRun?.phase !== 'ready' || S.sending) return;
+  const d = S.data.group ||= {};
+  const prompt = $('agInput').value.trim() || `Investigate ${RUN_TITLES[storyRun.story]}.`;
+  sendingStoryStart = true; S.sending = true; d.sendError = null; renderChat();
+  try {
+    storyRun = await json('/agent/story/start', {method:'POST', body:JSON.stringify({run_id:storyRun.id, prompt})});
+    $('agInput').value = '';
+  } catch (err) { d.sendError = userMessage(err, 'The investigation could not be started. Please try again.'); }
+  finally { sendingStoryStart = false; S.sending = false; renderChat(); }
+}
+
 async function send(text) {
   const key = S.who, d = S.data[key] ||= {};
   text = text.trim();
-  if (!text || S.sending) return;
+  if (!text || S.sending || d.creating) return;
   S.sending = true; d.sendError = null;
   const replyTo = /(?:^|\s)@everyone\b/i.test(text) ? 'all' : S.replyTo;
   const mentions = key === 'group' ? mentionsFor(replyTo) : undefined;
@@ -218,7 +415,8 @@ async function send(text) {
     ? mentions.map((role) => ({client_message_id: `everyone:${id}:${role}`, mentions: [role]}))
     : [{client_message_id: id, mentions}];
   const pending = deliveries.map((delivery) => ({
-    request: {...delivery, text, actor_id: 'alice'}, task: {state: 'ready'}, local: true,
+    request: {...delivery, text, actor_id: 'alice', wall_time: new Date().toISOString(),
+      farm_time: farmTime == null ? null : new Date(farmTime).toISOString()}, task: {state: 'ready'}, local: true,
   }));
   d.turns = [...(d.turns || []), ...pending];
   renderChat(); $('agInput').value = '';
@@ -247,7 +445,7 @@ async function sendTurn(key, data, command, pending) {
     if (!turn) continue;
     data.turns = [...data.turns.filter((t) => t !== pending && t.request?.id !== turn.request?.id), turn];
     if (key === S.who) renderChat();
-    if (turn.reply || ['done', 'blocked', 'cancelled'].includes(turn.task?.state)) return;
+    if (['done', 'blocked', 'cancelled'].includes(turn.task?.state) || (!turn.task && turn.reply)) return;
   }
   throw new Error('Reply still pending. The conversation will refresh automatically.');
 }
@@ -267,34 +465,63 @@ function lastReply(key) {
   return null;
 }
 function groupPreview() {
-  const items = timeline(S.data.group?.turns, (S.data.group?.feed || []).slice(0, 20)).filter((e) => e.text || e.lines);
+  const feed = activeThread('group') ? [] : (storyRun?.feed || S.data.group?.feed || []).slice(0, 20);
+  const items = timeline(S.data.group?.turns, feed).filter((e) => e.text || e.lines);
   const e = items[items.length - 1];
   if (!e) return {text: GROUP.role, at: null};
   const text = e.lines ? e.lines[e.lines.length - 1].text : e.text;
-  return {text: `${e.who === 'you' ? 'You' : nameOf(e.who)}: ${text}`, at: e.lines ? e.lines[e.lines.length - 1].at : e.at};
+  return {text: `${e.who === 'you' ? 'You' : nameOf(e.who)}: ${storyRun?.cards?.[text]?.title || text}`, at: e.lines ? e.lines[e.lines.length - 1].at : e.at};
 }
 function renderList() {
   const g = groupPreview();
   const groupItem = `<button type="button" data-agent="group" aria-current="${S.who === 'group'}">${face('group', 40)}
-      <span class="ag-li"><b>${GROUP.name}</b><small>${esc(oneLine(g.text, 60))}</small></span>
+      <span class="ag-li"><b>${GROUP.name}</b><small>${esc(oneLine(displayNames(g.text), 60))}</small></span>
       <span class="ag-meta"><time>${esc(time(g.at))}</time></span></button>`;
   $('agList').innerHTML = groupItem + AGENTS.map((a) => {
     const last = lastReply(a.key), runs = S.data[a.key]?.runs || [];
     const flag = runs[0]?.status === 'failed' ? '<i class="ag-flag" title="Last run stopped"></i>' : runs[0]?.status === 'running' ? '<i class="ag-live" title="Working now"></i>' : '';
     return `<button type="button" data-agent="${a.key}" aria-current="${a.key === S.who ? 'true' : 'false'}">${face(a.key, 40)}
-      <span class="ag-li"><b>${a.name}</b><small>${esc(last ? oneLine(last.text, 60) : a.role)}</small></span>
+      <span class="ag-li"><b>${a.name}</b><small>${esc(last ? oneLine(displayNames(last.text), 60) : a.role)}</small></span>
       <span class="ag-meta"><time>${esc(time(last?.farm_time))}</time>${flag}</span></button>`;
   }).join('');
+}
+function activityHTML(t, who) {
+  // Autonomous case replies have no operator chat turn or delivery history.
+  if (!t) return '';
+  const state = t.task?.state;
+  const complete = state === 'done' || (!state && !!t.reply);
+  const stopped = ['blocked', 'cancelled'].includes(state);
+  const end = complete || stopped ? Date.parse(t.reply?.wall_time || t.task?.finished_at) : Date.now();
+  const seconds = Math.max(0, Math.floor((end - Date.parse(t.request?.wall_time)) / 1000));
+  const duration = seconds >= 60 ? `${Math.floor(seconds / 60)}m ${seconds % 60}s` : `${seconds}s`;
+  const status = complete ? 'Worked' : stopped ? state : state === 'ready' ? 'Queued' : 'Working';
+  const title = status + (Number.isFinite(seconds) ? ' for ' + duration : '');
+  const tools = t.runtime_observed?.tools || [];
+  const step = (symbol, label, outcome = '') => `<li>${icon(symbol)}<span>${esc(label)}</span>${outcome ? `<small>${esc(outcome)}</small>` : ''}</li>`;
+  const steps = [step('dot', 'Message received')];
+  for (const tool of tools) {
+    const label = tool.operation.replace(/_/g, ' ').replace(/^./, c => c.toUpperCase());
+    steps.push(step('wrench', label, tool.status === 'ok' ? 'Completed' : tool.status));
+  }
+  for (const peer of t.consultations || []) {
+    if (peer.task) steps.push(step('link', `Consultation with ${nameOf(KEY[peer.task.recipient_id])}`, peer.task.state));
+  }
+  if (complete && t.reply) steps.push(step('check', 'Reply delivered'));
+  else if (state) steps.push(step(stopped ? 'alert' : 'hourglass', state === 'ready' ? 'Waiting to start' : status));
+  const id = t.request?.client_message_id || t.request?.id || t.task?.id || who;
+  return `<details class="ag-worklog" data-activity="${esc(id)}"><summary>${face(who,20)}<b>${esc(nameOf(who))}</b>
+    <span>${esc(title)}</span>${icon('chev', 'ag-worklog-chevron')}</summary>
+    <ol aria-label="Agent activity">${steps.join('')}</ol></details>`;
 }
 function turnHTML(t, a) {
   let out = '';
   if (t.request) out += `<div class="ag-you"><p>${esc(t.request.text)}</p></div>`;
   if (t.reply) {
-    out += `<article class="ag-card" style="--ac:${a.color}">${rich(t.reply.text)}<footer>${esc(time(t.reply.farm_time))} · ${a.name}</footer></article>`;
+    out += activityHTML(t, a.key) + `<article class="ag-card" style="--ac:${a.color}">${plainUpdate(t.reply.text, undefined, null)}<footer>${esc(time(t.reply.farm_time))} · ${a.name}</footer></article>`;
   } else if (['blocked', 'cancelled'].includes(t.task?.state)) {
     out += `<article class="ag-card ag-stop">${esc(t.task.detail || `The reply was ${t.task.state}.`)}</article>`;
   } else if (t.request) {
-    out += `<article class="ag-card ag-wait" style="--ac:${a.color}"><span class="ag-dots"><i></i><i></i><i></i></span> ${a.name} is checking the farm…</article>`;
+    out += activityHTML(t, a.key);
   }
   return out;
 }
@@ -306,37 +533,112 @@ function postHTML(e) {
     const to = e.mentions.length === 3 ? '<span class="ag-at">@everyone</span> ' : e.mentions.map((m) => `<span class="ag-at">@${esc(nameOf(KEY[m]))}</span> `).join('');
     return `<div class="ag-you" ${attrs}><p>${to}${esc(e.text)}</p></div>`;
   }
-  if (e.kind === 'wait') return `<article class="ag-post ag-wait" data-kind="wait" style="--ac:${color}"><span class="ag-dots"><i></i><i></i><i></i></span> ${esc(nameOf(by))} ${e.coordinating ? 'is asking the team…' : 'is checking the farm…'}</article>`;
+  if (e.kind === 'wait') return activityHTML(e.turn, by);
   if (e.kind === 'stop') return `<article class="ag-post ag-stop" ${attrs}>${head('')}<div class="ag-body"><p>${esc(e.text)}</p></div></article>`;
   if (e.kind === 'note') {
-    const lines = e.lines.map((l) => `<li><time>${esc(time(l.at))}</time>${rich(l.text)}</li>`).join('');
+    const lines = e.lines.map((l) => `<li><time>${esc(time(l.at))}</time>${plainUpdate(l.text, 'Working note')}</li>`).join('');
     return `<details class="ag-notes" ${attrs}${e.lines.length <= 2 ? ' open' : ''}><summary>${by ? face(by, 18) : ''}<b>${esc(nameOf(by))}</b> · ${e.lines.length} working note${e.lines.length === 1 ? '' : 's'}</summary><ul>${lines}</ul></details>`;
   }
   if (e.kind === 'consult') {
-    const ans = e.answer ? rich(e.answer.summary) + (e.answer.suggested_next_step ? `<p class="ag-next">Next: ${esc(e.answer.suggested_next_step)}</p>` : '')
+    const ans = e.answer ? plainUpdate(e.answer.summary) + (e.answer.suggested_next_step ? `<p class="ag-next">Next: ${friendly(e.answer.suggested_next_step)}</p>` : '')
       : e.state === 'running' ? '<p class="ag-muted">Working on it…</p>' : `<p class="ag-muted">${esc(e.detail || 'No answer.')}</p>`;
-    return `<article class="ag-post" ${attrs}>${head(`answered ${esc(nameOf(e.from))}`)}<div class="ag-body"><p class="ag-q">${esc(nameOf(e.from))} asked: “${esc(e.brief)}”</p>${ans}</div></article>`;
+    return `<article class="ag-post" ${attrs}>${head(`answered ${esc(nameOf(e.from))}`)}<div class="ag-body"><p class="ag-q">${esc(nameOf(e.from))} asked: “${friendly(e.brief)}”</p>${ans}</div></article>`;
   }
-  if (e.kind === 'reply') return `<article class="ag-post" ${attrs}>${head('replied')}<div class="ag-body">${rich(e.text)}</div></article>`;
+  if (e.kind === 'reply') return activityHTML(e.turn, by) + `<article class="ag-post" ${attrs}>${head('replied')}<div class="ag-body">${plainUpdate(e.text, undefined, e.turn ? null : storyRun?.cards?.[e.text], e.chart)}</div></article>`;
   const kind = FEED_KINDS[e.kind] || e.kind;
   const tag = e.kind === 'handoff' ? `→ ${esc(nameOf(e.to))} · ${esc(String(e.ref || 'handoff').replace(/_/g, ' '))}`
-    : e.kind === 'approval_requested' ? `asks ${esc(nameOf(e.to))} · ${esc(e.ref || '')}`
-    : `${esc(kind)}${e.ref || e.incident ? ` · ${esc(e.ref || e.incident)}` : ''}`;
-  return `<article class="ag-post ag-work" ${attrs}>${head(tag)}<div class="ag-body">${rich(e.text)}</div></article>`;
+    : e.kind === 'approval_requested' ? `asks ${esc(nameOf(e.to))} · ${friendly(e.ref || '')}`
+    : `${esc(kind)}${e.ref || e.incident ? ` · ${friendly(e.ref || e.incident)}` : ''}`;
+  return `<article class="ag-post ag-work" ${attrs}>${head(tag)}<div class="ag-body">${plainUpdate(e.text, kind, undefined, e.chart)}</div></article>`;
 }
+function liveActivity() {
+  const groupChat = S.who === 'group';
+  const run = groupChat && !activeThread('group') && storyRun;
+  if (run && storyDisconnected) return {title:'Reconnecting to live updates', icon:'plug'};
+
+  const turns = S.data[S.who]?.turns || [];
+  const pending = turns.filter(t => ['ready', 'running'].includes(t.task?.state));
+  if (pending.length) {
+    const peer = pending.flatMap(t => t.consultations || []).find(c => c.task?.state === 'running');
+    if (peer && KEY[peer.task.recipient_id]) {
+      const who = KEY[peer.task.recipient_id];
+      return {who, title:`${nameOf(who)} is checking a question`, busy:true,
+        detail:`${nameOf(KEY[peer.task.requester_id])} asked ${nameOf(who)}`};
+    }
+    const roles = groupChat ? [...new Set(pending.map(t =>
+      KEY[t.task?.recipient_id || t.accepted?.recipient_id || t.request?.mentions?.[0]] || 'mgr'))] : [S.who];
+    const working = pending.some(t => t.task.state === 'running');
+    const names = roles.map(nameOf).join(' and ');
+    return {who:roles[0], busy:working, title:working
+      ? `${names} ${roles.length === 1 ? 'is' : 'are'} preparing a reply` : `Waiting for a reply from ${names}`};
+  }
+  if (!run) return null;
+  if (run.phase === 'ready') return sendingStoryStart ? {who:'mgr',title:'Sending your request to the Farm Manager'} : null;
+  if (run.phase === 'starting') return {who:'mgr',title:'Opening the investigation for the Farm Manager'};
+  if (run.phase === 'approval') return {icon:'shield',title:'Your approval is needed to continue'};
+  if (run.phase === 'done') return {icon:'check',title:'Investigation finished'};
+  if (run.phase === 'blocked') return {icon:'alert',title:'Investigation paused',detail:displayNames(run.detail)};
+  if (run.phase !== 'running') return null;
+
+  const handoff = (run.feed || S.data.group?.feed || []).find(item =>
+    item.incident_id === run.incident && item.kind === 'handoff' && agent(item.agent) && agent(item.to));
+  const detail = handoff ? `Last handoff · ${nameOf(handoff.agent)} → ${nameOf(handoff.to)}` : '';
+  const active = AGENTS.filter(a => {
+    const current = S.data[a.key]?.runs?.[0];
+    return !S.data[a.key]?.runsError && current?.incident_id === run.incident && current.status === 'running';
+  });
+  if (active.length) {
+    return {who:active[0].key, busy:true, detail,
+      title:`${active.map(a => a.name).join(' and ')} ${active.length === 1 ? 'is' : 'are'} working`};
+  }
+  if (AGENTS.some(a => S.data[a.key]?.runsError)) return {icon:'plug',title:'Checking agent availability',detail};
+  const incident = S.data.group?.incidents?.find(c => c.incident_id === run.incident);
+  const waiting = {awaiting_field:'Waiting for a field update', awaiting_verification:'Waiting for the next readings'};
+  return {who:handoff?.to || (agent(incident?.assignee) ? incident.assignee : 'group'),
+    title:waiting[incident?.status] || 'Waiting for the next case update', detail};
+}
+
+function renderActivity() {
+  const bar = $('agActivity'), activity = liveActivity();
+  bar.hidden = !activity;
+  if (!activity) { bar.replaceChildren(); return; }
+  const {who, title, detail, busy} = activity;
+  const html = `${who ? face(who, 28) : icon(activity.icon)}<span class="ag-activity-text"><strong>${esc(title)}</strong>
+    ${detail ? `<small>${esc(detail)}</small>` : ''}</span>${busy ? '<span class="ag-dots" aria-hidden="true"><i></i><i></i><i></i></span>' : ''}`;
+  bar.style.setProperty('--ac', agent(who)?.color || GROUP.color);
+  // Keep the animation and the screen reader announcement stable across identical polls.
+  if (bar._markup !== html || !bar.firstChild) { bar.innerHTML = html; bar._markup = html; }
+}
+
 function renderGroup() {
+  renderThreadControls();
+  renderActivity();
+  const standalone = !!activeThread('group');
+  const run = standalone ? null : storyRun;
   const d = S.data.group || {};
+  const starting = run?.phase === 'ready';
   $('agHead').innerHTML = `${face('group', 28)}<b>${GROUP.name}</b>`;
-  const intro = `<div class="ag-intro">${face('group', 64)}<h2>${GROUP.name}</h2><p>Ask the team here. What the agents tell each other while they work shows up too.</p></div>`;
+  const intro = `<div class="ag-intro">${face('group', 64)}<h2>${GROUP.name}</h2><p>Ask the team here.${standalone ? '' : ' What the agents tell each other while they work shows up too.'}</p></div>`;
   const notes = [d.chatError ? `<p class="ag-err">Could not load the group chat: ${esc(d.chatError)}</p>` : '',
     d.feedError ? `<p class="ag-note">${esc(d.feedError)}</p>` : '', d.sendError ? `<p class="ag-err">${esc(d.sendError)}</p>` : ''].join('');
   const log = $('agLog'), atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 80;
-  log.innerHTML = intro + notes + timeline(d.turns, d.feed).map(postHTML).join('');
+  const feed = standalone ? [] : run ? [...(run.replies || []), ...storyFeed(run.feed || d.feed, run.incident).reverse()].map(item => ({...item, chart:figures.get(item)})) : d.feed;
+  const phases = {ready:'Waiting for your request',starting:'Opening the investigation',running:'Investigation in progress',
+    approval:'Waiting for your decision',done:'Investigation complete',blocked:'Investigation stopped'};
+  const status = run ? `<div class="ag-intro"><h2>${esc(RUN_TITLES[run.story])}</h2><p>${esc(phases[run.phase])}</p>${starting ? '<button class="ag-start" type="button" data-start-story>Start story investigation</button>' : ''}</div>
+    ${run.prompt ? `<div class="ag-you"><p>${esc(run.prompt)}</p></div>` : ''}` : intro;
+  const approvals = (run?.approvals || []).map(a => `<article class="ag-card"><b>Your approval is needed</b><p>${friendly(a.summary || a.subject?.kind)} · ${friendly(a.approval_id)}${a.cost != null ? ' · RM'+esc(a.cost) : ''}</p>
+    <button type="button" data-story-approval="${esc(a.approval_id)}" data-verdict="approve">Approve</button>
+    <button type="button" data-story-approval="${esc(a.approval_id)}" data-verdict="reject">Reject</button></article>`).join('');
+  showLog(log, status + notes + timeline(d.turns, feed).map(postHTML).join('') + approvals +
+    (run?.detail ? `<p class="ag-note">${friendly(run.detail)}</p>` : ''));
   if (atEnd || S.sending) log.scrollTop = log.scrollHeight;
-  $('agAsks').innerHTML = GROUP.asks.map((q) => `<button type="button" data-ask="${esc(q)}">${esc(q)}</button>`).join('');
+  const asks = GROUP.asks;
+  $('agAsks').innerHTML = asks.map((q) => `<button type="button" data-ask="${esc(q)}">${esc(q)}</button>`).join('');
   $('agInput').placeholder = 'Message the team…';
   $('agSend').disabled = S.sending;
   renderReplies();
+
 }
 function renderReplies() {
   const on = S.who === 'group', btn = $('agReplies'), menu = $('agReplyMenu');
@@ -349,6 +651,8 @@ function renderReplies() {
 }
 function renderChat() {
   if (S.who === 'group') return renderGroup();
+  renderThreadControls();
+  renderActivity();
   renderReplies();
   const a = agent(S.who), d = S.data[S.who] || {};
   $('agHead').innerHTML = `${face(a.key, 28)}<b>${a.name}</b>`;
@@ -357,7 +661,7 @@ function renderChat() {
   const err = d.chatError ? `<p class="ag-err">Could not load the chat: ${esc(d.chatError)}</p>` : '';
   const sendErr = d.sendError ? `<p class="ag-err">Not sent: ${esc(d.sendError)}</p>` : '';
   const log = $('agLog'), atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 80;
-  log.innerHTML = intro + err + turns.map((t) => turnHTML(t, a)).join('') + sendErr;
+  showLog(log, intro + err + turns.map((t) => turnHTML(t, a)).join('') + sendErr);
   if (atEnd || S.sending) log.scrollTop = log.scrollHeight;
   $('agAsks').innerHTML = a.asks.map((q) => `<button type="button" data-ask="${esc(q)}">${esc(q)}</button>`).join('');
   $('agInput').placeholder = `Message ${a.name}…`;
@@ -531,7 +835,7 @@ const MARK = {needs: ['alert', 'ag-wi-needs'], open: ['circle', 'ag-wi-open'], c
 function workRow(sec, x) {
   const [ic, cls] = MARK[sec];
   return `<li class="ag-wi">${icon(ic, cls)}${AGENTS.some((a) => a.key === x.who) ? face(x.who, 22) : '<span class="ag-wi-nf"></span>'}
-    <span class="ag-wi-b"><span class="ag-wi-t"><span class="ag-wi-id">${esc(x.id || '')}</span> ${esc(x.title || '')}</span><span class="ag-wi-s">${esc(x.sub || '')}</span></span>
+    <span class="ag-wi-b"><span class="ag-wi-t"><span class="ag-wi-id">${friendly(x.id || '')}</span> ${friendly(x.title || '')}</span><span class="ag-wi-s">${esc(x.sub || '')}</span></span>
     <time>${time(x.at)}</time></li>`;
 }
 function renderGroupSide() {
@@ -581,7 +885,13 @@ const editing = () => S.who !== 'group' && (['add-mcp', 'source'].includes(S.sub
 function renderAll() { renderList(); renderChat(); renderSide(); }
 
 async function select(key) {
+  if (key !== S.who) {
+    const previous = S.data[S.who] ||= {};
+    (previous.drafts ||= {})[activeThread(S.who)] = $('agInput').value;
+    $('agInput').value = S.data[key]?.drafts?.[activeThread(key)] || '';
+  }
   S.who = key; S.sub = null; renderAll();
+  void loadThreads(key);
   await Promise.all(key === 'group' ? [loadChat('group'), loadFeed(), loadIncidents()] : [loadChat(key), loadProfile(key), loadRuns(key), loadSettings(key), loadConnectors()]);
   if (S.who === key) renderAll();
 }
@@ -597,17 +907,61 @@ export function mountAgents() {
     S.mounted = true;
     const css = document.createElement('style'); css.textContent = CSS; document.head.append(css);
     document.body.insertAdjacentHTML('beforeend', `<section id="agents" aria-label="Agents">
-      <div id="agList" role="navigation" aria-label="Agents"></div>
-      <main class="ag-chat"><header class="ag-top"><span id="agHead" class="ag-pillhead"></span></header>
+      <div class="ag-rail" id="agRail"><div id="agStorySlot"><button type="button" id="storyButton" aria-haspopup="dialog" aria-controls="storyMenu">Choose a story</button></div><div id="agList" role="navigation" aria-label="Agents"></div></div>
+      <main class="ag-chat"><header class="ag-top">
+          <fieldset id="agTabs" aria-label="Open conversations"></fieldset>
+          <div class="ag-picker-anchor"><button id="agPickerToggle" aria-label="Open conversations and agents" title="Conversations and agents" aria-controls="agPicker" aria-expanded="false">+</button>
+            <section id="agPicker" aria-label="Conversations and agents" hidden><input type="search" id="agSearch" aria-label="Search conversations and agents" placeholder="Search conversations and agents…">
+              <button type="button" id="agNewThread">New thread</button><div id="agMatches"></div></section></div>
+          <button id="agPanels" title="Agents, stories and settings" aria-controls="agRail agSide" aria-expanded="false">${icon('panels')}<span></span></button>
+          <span id="agHead" class="ag-sr"></span></header>
+        <small id="agCaseContext" class="ag-note"></small>
         <div id="agLog" class="ag-log" aria-live="polite"></div>
-        <div id="agAsks" class="ag-asks"></div>
+        <div id="agActivity" class="ag-activity" role="status" aria-live="polite" aria-atomic="true" hidden></div>
+        <div id="agAsks" class="ag-asks" hidden></div>
         <form id="agForm" class="ag-form"><textarea id="agInput" rows="2" aria-label="Message"></textarea>
-          <div class="ag-formrow"><button type="button" id="agReplies" class="ag-replies" aria-haspopup="menu" aria-expanded="false" hidden></button><div id="agReplyMenu" class="ag-menu" role="menu" aria-label="Who answers your messages" hidden></div><small id="agFormNote">Answers from live platform data · read-only</small><button id="agSend" type="submit" aria-label="Send"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button></div></form>
+          <div class="ag-formrow"><button type="button" id="agPrompts" aria-controls="agAsks" aria-label="Suggested questions" title="Suggested questions" aria-expanded="false">+</button><button type="button" id="agReplies" class="ag-replies" aria-haspopup="menu" aria-expanded="false" hidden></button><div id="agReplyMenu" class="ag-menu" role="menu" aria-label="Who answers your messages" hidden></div><small id="agFormNote">Answers from live platform data · read-only</small><button id="agSend" type="submit" aria-label="Send"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button></div></form>
       </main>
       <aside id="agSide" class="ag-side" aria-label="Agent profile"></aside></section>`);
     $('agents').addEventListener('click', (e) => {
       const b = e.target.closest('button'); if (!b) return;
-      if (b.dataset.agent) select(b.dataset.agent);
+      if (b.hasAttribute('data-thread')) {
+        showPicker(false); showMobileChat(); void activateTab(b.dataset.owner || S.who, b.dataset.thread); return;
+      }
+      if (b.hasAttribute('data-delete-thread')) {
+        const key = S.who, id = b.dataset.deleteThread;
+        const title = threadChoices(key).find(t => t.id === id)?.label;
+        if (title && window.confirm(`Delete “${title}” from your conversation history?`)) {
+          showPicker(false);
+          void loadThreads(key, {remove:id}).then(() => {
+            if (S.who === key) $('agPickerToggle').focus();
+          });
+        }
+        return;
+      }
+      if (b.hasAttribute('data-close-thread')) {
+        const tab = b.dataset.closeThread;
+        openTabs.delete(tab);
+        if (tab === S.who + ':' + activeThread(S.who)) {
+          const next = [...openTabs.values()].at(-1);
+          void activateTab(next.key, next.id);
+        } else renderThreadControls();
+        $('agTabs').querySelector('[aria-pressed=true]')?.focus();
+        return;
+      }
+      if (b.dataset.pickAgent) { showPicker(false); showMobileChat(); void select(b.dataset.pickAgent); return; }
+      if (b.hasAttribute('data-start-story')) { startStoryInvestigation(); return; }
+      if (b.dataset.storyApproval && storyRun) {
+        b.disabled = true;
+        json('/agent/story/approvals/'+encodeURIComponent(b.dataset.storyApproval), {method:'POST',
+          body:JSON.stringify({run_id:storyRun.id,decision:b.dataset.verdict})})
+          .then(readStory).then(renderChat).catch(err => { S.data.group.sendError = userMessage(err, 'The decision could not be saved. Please try again.'); renderChat(); });
+        return;
+      }
+      if (b.dataset.agent) {
+        showMobileChat();
+        select(b.dataset.agent);
+      }
       else if (b.dataset.side) { S.tab = b.dataset.side; S.sub = null; renderSide(); }
       else if (b.dataset.sub) { S.sub = b.dataset.sub; renderSide(); $('agSide').scrollTop = 0; }
       else if (b.classList.contains('ag-back') || b.classList.contains('ag-back-c')) {
@@ -631,7 +985,7 @@ export function mountAgents() {
           connectorAction(() => json(`/agent/connectors/${c.id}?revision=${c.revision}`, {method: 'DELETE'}), () => { S.sub = 'connectors'; });
         }
       }
-      else if (b.dataset.ask) send(b.dataset.ask);
+      else if (b.dataset.ask) { $('agPrompts').click(); send(b.dataset.ask); }
       else if (b.id === 'agReplies') { $('agReplyMenu').hidden = !$('agReplyMenu').hidden; renderReplies(); }
       else if (b.id === 'agMore') { S.more = !S.more; renderSide(); }
       else if (b.dataset.members) { S.more = false; S.members = true; renderSide(); renderMembers(); }
@@ -688,12 +1042,57 @@ export function mountAgents() {
       footer();
     });
     $('agSide').addEventListener('submit', (e) => { if (e.target.id === 'agMcpForm') { e.preventDefault(); addMcp(e.target); } });
+    $('agPickerToggle').onclick = () => showPicker($('agPicker').hidden);
+    $('agSearch').oninput = renderPicker;
+    $('agNewThread').onclick = () => { showPicker(false); showMobileChat(); void loadThreads(S.who, {create:true}).then(() => $('agInput').focus()); };
+    const compact = matchMedia('(max-width:1180px)');
+    const panelPreference = 'helio.desktopPanels';
+    function showPanels(open) {
+      $('agents').classList.toggle('ag-panels-open', open);
+      $('agPanels').setAttribute('aria-expanded', String(open));
+      $('agPanels').querySelector('span').textContent = open
+        ? (compact.matches ? 'Back to chat' : 'Hide panels') : 'Show panels';
+    }
+    function restorePanels() {
+      showPanels(!compact.matches && localStorage.getItem(panelPreference) !== 'hidden');
+    }
+    restorePanels();
+    compact.addEventListener('change', restorePanels);
+    $('agPanels').onclick = () => {
+      const open = !$('agents').classList.contains('ag-panels-open');
+      showPanels(open);
+      if (!compact.matches) localStorage.setItem(panelPreference, open ? 'visible' : 'hidden');
+    };
+    $('agPrompts').onclick = () => {
+      $('agAsks').hidden = !$('agAsks').hidden;
+      $('agPrompts').setAttribute('aria-expanded', String(!$('agAsks').hidden));
+    };
+    document.addEventListener('pointerdown', e => {
+      if (!$('agPicker').hidden && !e.target.closest('.ag-picker-anchor')) showPicker(false);
+    });
+    $('agents').addEventListener('keydown', e => {
+      if (e.key === 'Escape' && !$('agPicker').hidden) {
+        showPicker(false); $('agPickerToggle').focus(); e.stopPropagation();
+      }
+    });
     $('agForm').addEventListener('submit', (e) => { e.preventDefault(); send($('agInput').value); });
     $('agInput').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send($('agInput').value); } });
-    renderAll();
+    renderAll(); setAgentContext(activeCase, farmTime);
     Promise.all([loadChat('group'), loadFeed(), loadIncidents(), ...AGENTS.map((a) => Promise.all([loadChat(a.key), loadRuns(a.key)]))]).then(renderAll);
     select(S.who);
     S.timer = setInterval(refresh, REFRESH_MS);
+    if (storyRun) {
+      const poll = async () => {
+        try {
+          await readStory();
+          storyDisconnected = false;
+          await Promise.all([loadFeed(), loadIncidents(), ...(storyRun.phase === 'running' ? AGENTS.map(a => loadRuns(a.key)) : [])]);
+          if (S.who === 'group') { renderGroup(); renderGroupSide(); }
+        } catch { storyDisconnected = true; if (S.who === 'group') renderActivity(); }
+        setTimeout(poll, 2000);
+      };
+      setTimeout(poll, 2000);
+    }
   } else refresh();
 }
 
@@ -703,6 +1102,7 @@ export function askAgent(key, text) {
   mountAgents();
   if (S.who !== key) select(key);
   const box = $('agInput');
+  if (activeCase?.incidentId && text && !text.includes(activeCase.incidentId)) text += '\n\nCase: ' + selectionLabel(activeCase);
   box.value = String(text || '').slice(0, 2000);
   box.focus();
 }

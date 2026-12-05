@@ -1,15 +1,18 @@
+import {displayNames} from './plain-language.js';
 // Helio · Storylines: a story is told over the live 3D farm, and the farm is the stage. The page keeps out of its way:
 // a slim bar on top, one short introduction, and while a story plays, one caption at a time (what is happening, in
 // plain words) with the agent who is speaking beside it, then a card with what it achieved. The full agent log is one
 // click away. A story plays its recorded run (helio/src/replays, exported from the agents' database and rewritten in
-// plain language by scripts/humanize_replay.py) into the farm; the rain story is a timed walkthrough. "Play all stories"
+// plain language by scripts/humanize_replay.py) into the farm; the rain case uses its own recorded investigation. "Play all stories"
 // plays the three back to back in under three minutes. The farm page's own controls are hidden meanwhile.
 // The "Live farm" menu drives the platform clock, and "Restart from 09:45" asks the demo supervisor (behind the
 // gateway's /demo/*) to rewind the farm and the agents.
 import CSS from './stories.css';
+import {storyCardBody} from './story-evidence.js';
+import RAIN from './replays/rain-2026-12-05.json';
 import DUST from './replays/dust-2026-12-05.json';
 import CRACK from './replays/cracked-panel-2026-12-05.json';
-import {STORIES, STORY_ORDER, incidentFor, stepsReached, replayPlan, replayChat, chapterAt} from './story.js';
+import {STORIES, STORY_ORDER, incidentFor, stepsReached, replayPlan, replayChat, replayActivity, chapterAt} from './story.js';
 import {clay} from './avatar.js';
 
 const $ = (id) => document.getElementById(id);
@@ -22,21 +25,20 @@ const FACES = Object.fromEntries(['pe', 'ops', 'mgr'].map((k) => [k, clay(k)]));
 const KIND = {decision: 'Decision', observation: 'Finding', note: 'Note', action: 'Action', handoff: 'Hands over', approval: 'Approval', result: 'On site'};
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const START = 'main-0945';
-const RECORDINGS = {dust: DUST, crack: CRACK};
-const PHASE_MS = 6000;
+const RECORDINGS = {dust: DUST, crack: CRACK, rain: RAIN};
 const TRANSITION_MS = 3000;
 const PLANS = {
   dust: replayPlan(DUST.events),
   crack: replayPlan(CRACK.events),
-  rain: Array.from({length: STORIES.rain.phases.length + 1}, (_, i) => ({at: i * PHASE_MS})),
+  rain: replayPlan(RAIN.events, STORIES.rain.pace),
 };
 /** How long "Play all stories" takes, in seconds, with the pauses between stories. */
 export const demoSeconds = Math.ceil((STORY_ORDER.reduce((total, id) => total + PLANS[id].at(-1).at, 0)
   + (STORY_ORDER.length - 1) * TRANSITION_MS) / 1000);
 // what the farm page hides while a story is on: its clock bar, agent card, operator panel, hints and event toasts
-const FARM_CSS = 'body.story #ctrl,body.story #speeds,body.story #card,body.story #opPanel,body.story #hint,body.story #toasts,body.story #tip{display:none!important}';
+const FARM_CSS = 'body.story #farmCamera{left:50%;transform:translateX(-50%)}body.story #ctrl,body.story #speeds,body.story #card,body.story #opPanel,body.story #hint,body.story #toasts,body.story #tip{display:none!important}';
 const S = {mounted: false, id: 'dust', timer: null, ping: null, ready: false, pending: null, playback: null, incidents: [], feed: [], demo: undefined,
-  menu: false, confirm: false, busy: false, chat: true};
+  menu: false, confirm: false, busy: false, chat: window.matchMedia('(min-width: 1001px)').matches};
 // the story playing now: its plan, how many steps have been shown, when it started, its chapter and what follows it
 let R = null;
 
@@ -169,7 +171,7 @@ function bar(story) {
   const progress = R ? Math.round((R.sent / R.plan.length) * 100) : 0;
   return `<header class="st-bar"><span class="st-tag">${esc(story.tag)}</span><b class="st-name">${esc(story.title)}</b>
     ${story.steps.length ? `<span class="st-farm" id="stFarm"><span class="st-dot" data-on="${Boolean(R && !R.done) || Boolean(running)}"></span><b>${esc(farmTime(time))}</b><small>${mode}</small></span>` : ''}
-    ${dots(story)}<span class="st-ctl">${ctl}</span>${R ? `<i class="st-progress" style="--p:${progress}%"></i>` : ''}</header>`;
+    ${dots(story)}<span class="st-ctl">${ctl}<button type="button" class="st-btn" data-chat-story="${story.id}">Start live investigation</button></span>${R ? `<i class="st-progress" style="--p:${progress}%"></i>` : ''}</header>`;
 }
 
 /* ---------- view: the live farm menu ---------- */
@@ -247,7 +249,7 @@ function said(i) {
   const plain = i.plain || {title: i.text, points: []};
   const tag = i.to ? `→ ${esc(NAMES[i.to] || i.to)}` : `${esc(KIND[i.kind] || 'Note')}${i.incident ? ` · ${esc(i.incident)}` : ''}`;
   return `<header>${avatar(i.agent)}<div><b>${esc(NAMES[i.agent] || i.agent)}</b><span>${tag}</span></div><time>${esc(clock(i.time))}</time></header>
-    <h3>${esc(plain.title)}</h3>${plain.points.length ? `<ul>${plain.points.map((p) => `<li>${esc(p)}</li>`).join('')}</ul>` : ''}`;
+    ${storyCardBody(plain, text => esc(displayNames(text)), esc)}`;
 }
 function ending(story) {
   if (!R || !R.done) return '';
@@ -262,15 +264,16 @@ function ending(story) {
 function chat() {
   if (!R?.rec || !S.chat) return '';
   const items = replayChat(shownEvents());
-  const next = R.done ? null : replayChat(R.plan.slice(R.sent).map((p) => p.ev))[0];
+  const rows = replayActivity(shownEvents()).map(row => `<details class="st-work" data-worker="${row.who}"><summary>${avatar(row.who)}
+    <b>${esc(NAMES[row.who])}</b><span>${row.working && !R.done ? 'Working…' : row.steps.length + ' actions'}</span></summary>
+    <ul>${row.steps.length ? row.steps.map(step => `<li><time>${esc(clock(step.time))}</time> ${esc(step.label)}</li>`).join('') : '<li>Work started</li>'}</ul></details>`).join('');
   const fresh = R.fresh ?? -1;
   R.fresh = items.at(-1)?.seq ?? fresh;
   const group = ['mgr', 'pe', 'ops'].map((k) => avatar(k)).join('');
   return `<section class="st-glass st-chat" id="stChat" aria-label="Solar Operations group chat"><header class="st-chat-head"><span class="st-stack">${group}</span>
     <div><b>Solar Operations</b><span>${items.length} messages · the three agents</span></div></header>
-    <ol>${items.map((i) => `<li class="st-msg${i.seq > fresh ? ' new' : ''}" data-seq="${i.seq}" data-agent="${esc(i.agent)}" style="--ac:${COLORS[i.agent] || '#8a94a3'}">${said({...i, incident: R.rec.incident_id})}
-      <details><summary>Their own words</summary><p>${esc(i.text)}</p></details></li>`).join('')}
-    ${next ? `<li class="st-typing" id="stTyping" style="--ac:${COLORS[next.agent] || '#8a94a3'}">${avatar(next.agent)}<span>${esc(NAMES[next.agent] || next.agent)} is working</span><i></i><i></i><i></i></li>` : ''}</ol></section>`;
+    <div class="st-workers">${rows}</div><ol>${items.map((i) => `<li class="st-msg${i.seq > fresh ? ' new' : ''}" data-seq="${i.seq}" data-agent="${esc(i.agent)}" style="--ac:${COLORS[i.agent] || '#8a94a3'}">${said({...i, incident: R.rec.incident_id})}</li>`).join('')}
+    </ol></section>`;
 }
 
 /* ---------- render: each region is replaced only when it changed, so focus, scroll and open details survive ---------- */
@@ -278,17 +281,18 @@ const REGIONS = ['bar', 'menu', 'intro', 'caption', 'end', 'chat'];
 function render() {
   if (!S.mounted) return;
   const story = STORIES[S.id];
-  $('story').classList.toggle('st-raining', Boolean(R && !R.done && story.phases?.[R.sent - 1]?.rain));
+  const farmTimeNow = R?.plan[R.sent - 1]?.ev?.time?.slice(11, 16);
+  $('story').classList.toggle('st-raining', story.id === 'rain' && !R?.done && farmTimeNow >= '11:20' && farmTimeNow < '12:30');
   const html = {bar: bar(story), menu: menu(), intro: intro(story), caption: caption(story), end: ending(story), chat: chat()};
   const focused = document.activeElement?.closest?.('#story') ? document.activeElement.dataset.k : null;
   for (const r of REGIONS) {
     const el = $(`st-r-${r}`);
     if (el.dataset.html === html[r]) continue;
     const list = el.querySelector('.st-chat ol'), keep = list?.scrollTop ?? 0, atEnd = list ? list.scrollHeight - keep - list.clientHeight < 40 : true;
-    const open = new Set([...el.querySelectorAll('details[open]')].map((d) => d.closest('[data-seq]')?.dataset.seq));
+    const expandedWorkers = [...el.querySelectorAll('[data-worker][open]')].map(d => d.dataset.worker);
     el.dataset.html = html[r];
     el.innerHTML = html[r];
-    for (const s of open) el.querySelector(`[data-seq="${s}"] details`)?.setAttribute('open', '');
+    for (const key of expandedWorkers) el.querySelector(`[data-worker="${key}"]`)?.setAttribute('open', '');
     const again = el.querySelector('.st-chat ol');
     if (again && list) again.scrollTop = atEnd ? again.scrollHeight : keep;
   }
@@ -345,6 +349,7 @@ export function showStory(id) {
   if (next !== S.id) { S.confirm = false; S.menu = false; S.pending = null; stopReplay({quiet: true}); }
   S.id = next;
   farmStage(true); pingFarm();
+  if (!R) toFarm({action: 'focus', on: 'home'});
   render(); refresh();
   clearInterval(S.timer);
   S.timer = setInterval(() => { if (document.body.dataset.tab === 'story') { farmStage(true); refresh(); } else clearInterval(S.timer); }, 3000);

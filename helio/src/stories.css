@@ -98,8 +98,6 @@ body.live[data-tab=story] #story{display:block}
 .st-msg ul{margin-left:44px}
 .st-msg li{position:relative;padding:2px 0 2px 15px;font-size:13px;color:rgba(238,241,244,.85)}
 .st-msg li::before{left:2px;width:5px;height:5px}
-.st-msg details{margin:6px 0 0 44px;font-size:12.5px;color:rgba(238,241,244,.55)}
-.st-msg summary{cursor:pointer;width:max-content}.st-msg details p{margin:6px 0 0;color:rgba(238,241,244,.75)}
 .st-typing{display:flex;align-items:center;gap:8px;padding:10px 0 4px;font-size:13px;color:rgba(238,241,244,.7)}
 .st-typing .st-av{width:26px;height:26px}
 .st-typing i{width:5px;height:5px;border-radius:50%;background:var(--ac);animation:st-dot 1.2s infinite}
@@ -107,8 +105,9 @@ body.live[data-tab=story] #story{display:block}
 @keyframes st-dot{0%,60%,100%{opacity:.25;transform:none}30%{opacity:1;transform:translateY(-3px)}}
 
 @media (max-width:1100px){.st-chat{width:320px}}
-@media (max-width:1000px){.st-chat{display:none}.st-caption,.st-intro{width:auto;right:16px}}
+@media (max-width:1000px){.st-chat{top:138px;bottom:auto;max-height:42vh;width:min(380px,calc(100% - 32px))}.st-caption,.st-intro{width:auto;right:16px}}
 @media (max-width:700px){.st-name,.st-farm small{display:none}.st-menu{left:16px;width:auto}}
+@media (max-width:850px){.st-bar{flex-wrap:wrap}.st-ctl{flex-wrap:wrap}}
 @media (prefers-reduced-motion:reduce){#story *{animation:none!important;transition:none!important}}
 
 /* The shower belongs to the walkthrough, so it clears as soon as the story advances. */
@@ -118,3 +117,9 @@ body.live[data-tab=story] #story{display:block}
   background-size:63px 89px,97px 67px;animation:st-rainfall .65s linear infinite}
 @keyframes st-rainfall{to{background-position:0 89px,0 67px}}
 @media(prefers-reduced-motion:reduce){#story.st-raining::before{animation:none}}
+
+.st-workers{flex:none;max-height:30vh;overflow:auto;border-bottom:1px solid rgba(255,255,255,.1)}
+.st-work{padding:4px 14px;font-size:12px}.st-work summary{display:flex;align-items:center;gap:7px;cursor:pointer}
+.st-work summary::after{content:'▸';margin-left:auto}.st-work[open] summary::after{content:'▾'}
+.st-work summary span:not(.st-av){color:#b6c3bc}.st-work .st-av{width:19px;height:19px}
+.st-work ul{margin:7px 0 10px 23px;padding:0;list-style:none}.st-work li{margin:3px 0}.st-work time{color:#b5c0b7}
