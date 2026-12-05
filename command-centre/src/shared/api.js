@@ -70,6 +70,18 @@ function clockBody(b = {}) {
 // list helper: accepts {items:[...]} or a bare array
 export const items = (d) => (Array.isArray(d) ? d : (d && Array.isArray(d.items) ? d.items : []));
 
+export async function allPages(path, params = {}) {
+  const rows = [], seen = new Set(); let cursor;
+  do {
+    const data = await get(path, { ...params, limit: 50, cursor }); rows.push(...items(data));
+    cursor = data.next_cursor || data.cursor_next;
+    if (data.truncated && !cursor) throw new Error('Case history is incomplete.');
+    if (cursor && seen.has(cursor)) throw new Error('History pagination repeated a page.');
+    if (cursor) seen.add(cursor);
+  } while (cursor);
+  return rows;
+}
+
 const P = () => encodeURIComponent(CFG.plantId);
 const E = encodeURIComponent;
 

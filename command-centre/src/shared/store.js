@@ -1,6 +1,6 @@
 // Shared state, refreshed from REST when SSE says something changed.
 // Views subscribe with bus.on('store:<key>', fn) and read `store.<key>`.
-import { api, items, invId, CFG, normId } from './api.js';
+import { api, allPages, items, invId, CFG, normId } from './api.js';
 import { bus } from './bus.js';
 import { clock } from './clock.js';
 import { liveOnly } from './replay.js';
@@ -64,10 +64,12 @@ export async function refreshTelemetry() {
   bus.emit('store:telemetry', store);
 }
 
+export const isOpenIncident = i => !['resolved', 'closed'].includes(i.status);
+
 export const refreshers = {
   forecast: () => load('forecast', () => api.weatherForecast(6), items),
   alarms: () => load('alarms', () => api.alarms({ status: 'active' }), items),
-  incidents: () => load('incidents', () => api.incidents({ status: 'open' }), items),
+  incidents: () => load('incidents', () => allPages('/incidents'), rows => rows.filter(isOpenIncident)),
   // the platform has no list routes for agents or tickets: both are kept from SSE events (below)
   agents: () => bus.emit('store:agents', store.agents),
   tickets: () => bus.emit('store:tickets', store.tickets),
@@ -84,7 +86,7 @@ function setAgent(id, patch) {
   bus.emit('store:agents', store.agents);
 }
 // vendor ticket from the platform shape (vendor_ticket.* payload) to the one the views draw
-function upsertTicket(t) {
+export function upsertTicket(t) {
   if (!t || !t.ticket_id) return;
   const view = {
     ...t, asset_id: t.target, opened_at: t.created_at, vendor_name: t.simulated ? 'Vendor (simulated)' : 'Vendor',

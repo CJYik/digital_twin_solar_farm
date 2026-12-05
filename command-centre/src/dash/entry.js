@@ -1,11 +1,11 @@
 import { userMessage } from '../shared/uiText.js';
 // VSF Command Centre — live dashboard. All figures come from the platform REST API and SSE.
-import { api, get, CFG, items, invId, strId, parseStr, normId } from '../shared/api.js';
+import { api, allPages, get, CFG, items, invId, strId, parseStr, normId } from '../shared/api.js';
 import { bus } from '../shared/bus.js';
 import { clock, hhmm, dayLabel, dateKey, isoLocal, dayStartMs, tsHHMM, localParts } from '../shared/clock.js';
 import { connectEvents, sseState } from '../shared/sse.js';
 import { clay } from '../shared/avatar.js';
-import { store as liveStore, startStore, refreshAll, refreshers, invState, stringRatio, STATE_LABEL, fmt, money, AGENT_META, agentKey, N_INV, N_STR, AUX } from '../shared/store.js';
+import { isOpenIncident, upsertTicket, store as liveStore, startStore, refreshAll, refreshers, invState, stringRatio, STATE_LABEL, fmt, money, AGENT_META, agentKey, N_INV, N_STR, AUX } from '../shared/store.js';
 import { MAP_SRC, caseSelection, equipmentInfo, selectionForPick, selectionLabel } from '../shared/mapLink.js';
 import { profileHTML } from './agentCard.js';
 import { hotspotList, hotspotCount } from './droneResult.js';
@@ -182,7 +182,6 @@ function headerStatus() {
   ic.style.borderColor = inc.length ? 'rgba(240,162,58,.5)' : '';
   ic.querySelector('span').textContent = selected?.incidentId ? [selected.incidentId, selected.status].filter(Boolean).join(' · ') : inc.length ? `Agents: ${inc.length} open incident${inc.length > 1 ? 's' : ''}` : 'Agents: nothing open';
 }
-const isOpenIncident = i => !['resolved', 'closed'].includes(i.status);
 const openIncidents = () => (store.incidents || []).filter(isOpenIncident);
 
 /* ---------------- power gauge ---------------- */
@@ -307,10 +306,13 @@ function loadProfile(k) {
 const PROFILES = {}, profileLoading = {}, profileError = {};
 const STEP_KIND = { trigger: 'TRIGGER', thought: 'THOUGHT', action: 'ACTION', observation: 'OBSERVATION', decision: 'DECISION', result: 'RESULT', handoff: 'HANDOFF' };
 const toolText = (tc) => (!tc ? '' : typeof tc === 'string' ? tc : `${tc.method || ''} ${tc.path || tc.tool || ''}${tc.params ? '\n' + JSON.stringify(tc.params) : ''}${tc.response_summary ? '\n→ ' + tc.response_summary : ''}`.trim());
-async function loadTimelines() {
-  for (const inc of store.incidents || []) {
+async function loadIncidentDetails(incidents) {
+  const tasks = new Set(), tickets = new Set();
+  for (const inc of incidents) {
     try {
       const d = await api.incident(inc.incident_id);
+      for (const id of d.linked?.tasks || []) tasks.add(id);
+      for (const id of d.linked?.vendor_tickets || []) tickets.add(id);
       for (const s0 of d.timeline || []) {
         // the platform logs every read (also the dashboard's own) as human action/observation: not an agent step
         if (s0.agent === 'human' && (s0.kind === 'action' || s0.kind === 'observation')) continue;
@@ -321,6 +323,11 @@ async function loadTimelines() {
       }
     } catch (e) { /* ignore */ }
   }
+  await Promise.allSettled([collectDroneTasks(tasks), ...Array.from(tickets, async id => {
+    const previous = liveStore.tickets.find(t => t.ticket_id === id);
+    const ticket = await api.vendorTicket(id);
+    if (previous === liveStore.tickets.find(t => t.ticket_id === id)) upsertTicket(ticket);
+  })]);
   if (!FEED.length) {
     const all = [];
     for (const [k, list] of Object.entries(TRACE)) for (const e of list) all.push({ k, ...e });
@@ -668,12 +675,12 @@ function askShot(t) { // ask any farm of this origin for the flight's frames (or
   if (droneBc) droneBc.postMessage(msg);
   if (map3d) try { map3d.frame.contentWindow.postMessage(msg, location.origin); } catch (e) { /* map not loaded */ }
 }
-async function collectDroneTasks() {
-  const ids = new Set();
+async function collectDroneTasks(linkedTasks = []) {
+  const ids = new Set(linkedTasks);
   for (const t of Object.values(store.tasks)) if (t.type === 'drone_inspection') ids.add(t.task_id);
-  for (const inc of store.incidents || []) for (const id of (inc.linked && inc.linked.tasks) || []) ids.add(id);
   for (const id of ids) {
-    if (droneTasks.has(id) && droneTasks.get(id).status === 'completed') continue;
+    const known = droneTasks.get(id);
+    if (known?.status === 'completed' && known.started_at && known.result) continue;
     try { const t = await api.task(id); if (t && (t.type === 'drone_inspection' || !t.type)) droneTasks.set(id, t); } catch (e) { /* not found */ }
   }
   renderClips();
@@ -688,8 +695,12 @@ function renderClips() {
   drawDrone();
 }
 function visibleDroneTasks() {
-  return recordsAt([...droneTasks.values()], cardTime('drone'))
-    .filter(t => Date.parse(t.started_at || t.created_at) >= dayValue())
+  const at = cardTime('drone');
+  return recordsAt([...droneTasks.values()], at)
+    .filter(t => {
+      const started = Date.parse(t.started_at || t.created_at);
+      return started >= dayValue() && started <= at;
+    })
     .sort((a, b) => String(b.started_at || b.created_at || '').localeCompare(String(a.started_at || a.created_at || '')));
 }
 let clipT = null;
@@ -871,21 +882,13 @@ function similarTo(c) {
   }
   return out;
 }
-async function allPages(path, params = {}) {
-  const rows = [], seen = new Set(); let cursor;
-  do {
-    const data = await get(path, { ...params, limit: 50, cursor }); rows.push(...items(data));
-    cursor = data.next_cursor || data.cursor_next;
-    if (data.truncated && !cursor) throw new Error('Case history is incomplete.');
-    if (cursor && seen.has(cursor)) throw new Error('History pagination repeated a page.');
-    if (cursor) seen.add(cursor);
-  } while (cursor);
-  return rows;
-}
+let caseRequest = 0;
 async function loadCases() {
+  const request = ++caseRequest;
   const results = await Promise.allSettled([
     get(`/plants/${encodeURIComponent(CFG.plantId)}/history-records`), allPages('/incidents'), allPages('/alarms', { plant_id: CFG.plantId }),
   ]);
+  if (request !== caseRequest) return;
   if (results[0].status === 'fulfilled') archive = results[0].value;
   if (results[1].status === 'fulfilled') allIncidents = results[1].value;
   if (results[2].status === 'fulfilled') allAlarms = results[2].value;
@@ -895,6 +898,9 @@ async function loadCases() {
     droneTasks.set(task.task_id, { ...task, ...params, started_at: task.created_at, completed_at: task.done_at, type: task.kind, status: task.done_at ? 'completed' : task.status });
   }
   caseError = results[0].status === 'rejected' ? 'Historical source unavailable' : results[1].status === 'rejected' ? 'Recent cases unavailable' : '';
+  paintCases();
+  await loadIncidentDetails(allIncidents);
+  if (request !== caseRequest) return;
   if (historical()) daySnapshot = { ...daySnapshot, ...eventSnapshot(dayCutoff()) };
   paintCases(); paintEvents(); paintTickets(); renderClips();
 }
@@ -917,7 +923,7 @@ bus.on('store:realtime', () => { paintPower(); headerStatus(); });
 bus.on('store:telemetry', () => { paintBattery(); paintSky(); paintMap(); fillDays(); if (selected) renderInfo(); });
 bus.on('store:forecast', paintForecast);
 bus.on('store:alarms', () => { paintEvents(); headerStatus(); });
-bus.on('store:incidents', () => { paintMap(); loadAnomalies(); paintEvents(); headerStatus(); loadCases(); loadTimelines(); collectDroneTasks(); });
+bus.on('store:incidents', () => { paintMap(); loadAnomalies(); paintEvents(); headerStatus(); loadCases(); });
 bus.on('store:tickets', paintTickets);
 bus.on('store:approvals', paintApprovals);
 bus.on('store:agents', () => { if (openAgent) renderAgentCard(); });

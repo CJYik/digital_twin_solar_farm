@@ -201,6 +201,7 @@ test('unavailable history keeps today live readings and available case records',
   const page = await browser.newPage({viewport:{width:1440,height:1000}});
   try {
     await page.route('**/index.html?view=dash', route => route.fulfill({contentType:'text/html', body:'<title>Map fixture</title>'}));
+    await page.route(/^https:\/\/fonts\.(googleapis|gstatic)\.com\//, route => route.abort());
     await page.route('**/api/v1/plants/plant-a/realtime', route => route.fulfill({json:{ok:true,data:{ac_power_kw:847}}}));
     await page.route('**/api/v1/history/chart?**', route => route.fulfill({status:503,json:{ok:false}}));
     await page.goto(`${base}/dashboard.html`, {waitUntil:'domcontentloaded'});
@@ -208,7 +209,7 @@ test('unavailable history keeps today live readings and available case records',
     assert.equal(await page.locator('#gnum').innerText(),'847');
     assert.equal(await page.locator('#cases>li').count(),52);
     assert.equal(await page.locator('#cReplay').isDisabled(),true);
-    assert.equal(await page.locator('#mapFrame').count(),1);
+    await page.locator('#mapFrame').waitFor({state:'attached'});
   } finally { await page.close(); }
 });
 
@@ -227,5 +228,26 @@ test('five-minute wall-time refresh runs while the platform clock is paused and 
     assert.equal(await page.locator('#bReplay').textContent(), 'Resume');
     assert.doesNotMatch(await page.locator('#cdt').textContent(), /paused/);
     assert.deepEqual(page.errors, []);
+  } finally { await page.close(); }
+});
+
+test('reopening the dashboard restores active incidents and linked drone results and tickets without events', async () => {
+  const page = await browser.newPage();
+  const started = '2026-12-05T09:20:00+08:00';
+  const incident = {incident_id:'INC-9', status:'awaiting_field', created_at:started, targets:[], title:'Hot module'};
+  const task = {task_id:'T-9', type:'drone_inspection', asset_id:'D-01', status:'completed', targets:[],
+    started_at:started, completed_at:'2026-12-05T09:35:00+08:00', result:{finding:'hotspot', hotspots:1}};
+  const respond = (route, data) => route.fulfill({json:{ok:true, data}});
+  try {
+    await page.route('**/index.html?view=dash', route => route.fulfill({contentType:'text/html', body:'<title>Map fixture</title>'}));
+    await page.route('**/api/v1/incidents?**', route => respond(route, {items:new URL(route.request().url()).searchParams.has('status') ? [] : [incident]}));
+    await page.route('**/api/v1/incidents/INC-9', route => respond(route, {...incident, linked:{tasks:['T-9'], vendor_tickets:['VT-9']}}));
+    await page.route('**/api/v1/tasks/T-9', route => respond(route, task));
+    await page.route('**/api/v1/vendor-tickets/VT-9', route => respond(route, {ticket_id:'VT-9', status:'open', target:'INV-12', created_at:started}));
+    await page.goto(base + '/dashboard.html', {waitUntil:'domcontentloaded'});
+    await page.locator('#cases details[data-case="INC-9"] summary').waitFor();
+    await page.waitForFunction(() => document.querySelector('#fN').textContent === '1' &&
+      document.querySelector('#vFind').textContent.includes('1 hotspot') &&
+      document.querySelector('#tk').textContent.includes('VT-9') && !document.querySelector('#droneReplay').disabled, null, {timeout:5000});
   } finally { await page.close(); }
 });
