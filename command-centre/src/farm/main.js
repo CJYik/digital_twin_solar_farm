@@ -1536,7 +1536,7 @@ const director = createDirector();
 const SHOT_DIST = { agent: 52, drone: 60, robot: 52, technician: 52 };
 function film(shot) {
   document.body.dataset.shot = shot.on === 'agent' ? shot.id : shot.on; // what the camera is on, for tests
-  if (shot.on === 'home') { if (cardAgent || cardInfo) closeCard(); else { focus = null; homeAnim = { t: 0 }; } return; } // the whole farm
+  if (shot.on === 'home') { if (cardAgent || cardInfo) closeCard(shot.notify === true); else { focus = null; homeAnim = { t: 0 }; } return; } // the whole farm
   if (shot.on === 'issue') {
     // the outlined strings, or the hot panel
     const at = zone.visible ? zoneAnchor.clone() : hotspot.visible ? hotspot.position.clone() : null;
@@ -1571,7 +1571,7 @@ function zoomCamera(factor) {
 }
 $('cameraOut').onclick = () => zoomCamera(1.5);
 $('cameraIn').onclick = () => zoomCamera(1 / 1.5);
-$('cameraHome').onclick = () => { takeCamera(); film({ on: 'home' }); };
+$('cameraHome').onclick = () => { takeCamera(); film({ on: 'home', notify: true }); };
 followButton.onclick = () => {
   if (shots.following) takeCamera();
   else { shots.resume(); syncCameraControls(); }

@@ -297,12 +297,14 @@ test('a group message goes to whoever Replies names', async () => {
   runsRoute = true; feedRoute = true; feed = []; chats.group = [];
   const page = await openAgents(null);
   const ask = async (who, text) => {
+    const expectedReplies = chats.group.length + (who === 'All agents' ? 3 : 1);
     await page.click('#agReplies');
     await page.locator('#agReplyMenu').getByRole('menuitemradio', {name: who}).click();
     assert.equal((await page.locator('#agReplies').textContent()).replace(/\s+/g, ' ').trim(), `Replies: ${who}`);
     await page.fill('#agInput', text);
     await page.press('#agInput', 'Enter');
-    await page.locator('#agLog').getByText('Recheck at 15:06').nth(chats.group.length - 1).waitFor({timeout: 10000});
+    await page.locator('#agLog').getByText('Recheck at 15:06').nth(expectedReplies - 1).waitFor({timeout: 10000});
+    await page.locator('#agSend:enabled').waitFor();
     return posted;
   };
   let sent = await ask('Farm Manager', 'Status?');

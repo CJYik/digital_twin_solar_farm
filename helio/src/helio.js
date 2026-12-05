@@ -55,7 +55,9 @@ function render(){
 // The Helio shell owns the live selection. An iframe may be mounted after the pick.
 let selection = null, revision = 0, publishedMinute = null;
 function publish(message) {
-  for (const id of ['tfarm','tdash']) $(id)?.contentWindow?.postMessage({type:'vsf:map', ...message}, ORIGIN);
+  for (const id of S.tab === 'story' ? ['tdash'] : ['tfarm','tdash']) {
+    $(id)?.contentWindow?.postMessage({type:'vsf:map', ...message}, ORIGIN);
+  }
 }
 function setSelection(info) {
   revision++;
@@ -91,6 +93,7 @@ addEventListener("message",e=>{
   if(e.origin!==location.origin||!e.data)return;
   const farm = $('tfarm')?.contentWindow, dash = $('tdash')?.contentWindow;
   if (e.source !== farm && e.source !== dash) return;
+  if (S.tab === 'story' && e.source === farm) return;
   if (e.data.type === 'vsf:map-ready') {
     e.source.postMessage({type:'vsf:map', select:selection, silent:true, farmTime:clock.nowMs()}, ORIGIN); return;
   }
@@ -123,8 +126,10 @@ $("retry").addEventListener("click", () => location.reload());
 
 function go(tab) {
   if (S.tab === tab) return;
+  const leavingStory = S.tab === 'story';
   S.tab = tab;
   render();
+  if (leavingStory) publish({select:selection, silent:true, farmTime:clock.nowMs()});
 }
 const destinations = menuItems(go, STORY_ORDER.map((id,index) => ({
   id, label:"Story "+(index+1), description:STORIES[id].title,
