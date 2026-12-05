@@ -1,4 +1,4 @@
-import{a as z,c as j,d as H}from"./chunk-47MPGKZF.js";import{a as u,b as m,c as Y,d as D,e as E,g as T,h as O,i as W}from"./chunk-ISGEEGVC.js";import"./chunk-WOT6VMZA.js";var B=`/* Helio \xB7 Storylines: the farm is the stage. Everything here floats at the edges in small glass cards, and the
+import{a as z,c as j,d as H}from"./chunk-47MPGKZF.js";import{b as u,c as m,d as Y,e as D,f as E,h as T,i as O,j as W}from"./chunk-R2DNM6ET.js";var B=`/* Helio \xB7 Storylines: the farm is the stage. Everything here floats at the edges in small glass cards, and the
    overlay itself lets clicks through to the farm. */
 #story{position:fixed;inset:0;z-index:6;display:none;pointer-events:none;color:#eef1f4;font:14px/1.5 Inter,system-ui,-apple-system,"Segoe UI",sans-serif;
   --lime:#8fe33a;--ease:cubic-bezier(.2,.8,.2,1);--side:16px}

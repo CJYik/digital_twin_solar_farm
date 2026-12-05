@@ -66,6 +66,8 @@ test('Helio keeps the selected anomaly through Dashboard, Overview, and agent re
     await page.route('**/agent/**', r => r.fulfill({json:r.request().url().includes('/chat/pe/messages')
       ? {turns:[{request:{id:'q',text:'Which case?',farm_time:time},reply:{text:'INC-0001 includes INV-09.PV10.',farm_time:time}}]}
       : {items:[],turns:[]}}));
+    let farmLoads = 0;
+    page.on('request', r => {if(new URL(r.url()).pathname === '/assets/farm.js') farmLoads++;});
     await page.goto(base + '/helio.html', {waitUntil:'domcontentloaded'});
     await page.locator('body.live').waitFor({state:'attached'});
     const tab = async name => {
@@ -74,9 +76,6 @@ test('Helio keeps the selected anomaly through Dashboard, Overview, and agent re
       await page.locator(`body[data-tab="${name.toLowerCase()}"]`).waitFor({state:'attached'});
     };
     const overview = page.frameLocator('#tfarm'), dash = page.frameLocator('#tdash');
-    let farmLoads = 0;
-    page.on('request', r => {if(new URL(r.url()).pathname === '/assets/farm.js') farmLoads++;});
-    await page.getByRole('button',{name:'Explore in 3D'}).click();
     await overview.locator('.tag .name').filter({hasText:'Platform Engineer'}).waitFor();
     await overview.locator('.site').filter({hasText:'Battery storage'}).waitFor({state:'attached'});
     await assertLabelsClear(overview, '.site:not(.crew):visible');
@@ -85,9 +84,10 @@ test('Helio keeps the selected anomaly through Dashboard, Overview, and agent re
     await dash.locator('#cases summary').filter({hasText:/INC-0002 · loss 42 kWh/}).waitFor({state:'attached'});
     await dash.locator('#evl li').filter({hasText:'ANO-0001'}).evaluate(el => el.click(), undefined, {timeout:90000});
     await dash.locator('#iName').filter({hasText:targets[0]}).waitFor({state:'attached'});
-    await dash.locator('[data-equipment=INV-09][aria-pressed=true]').waitFor();
+    await dash.locator('#info.open').waitFor();
+    assert.equal(await dash.locator('.site-plan').count(),0);
     assert.equal(await dash.locator('#mapFrame').count(),0);
-    await dash.getByRole('button',{name:'Explore in 3D'}).click();
+    await dash.locator('#closeDash').click();
     await overview.locator('#clock').filter({hasText:/10:25.*INC-0001.*investigating/}).waitFor({state:'attached'});
     await overview.locator('#cName').filter({hasText:targets[0]}).waitFor({state:'attached'});
     await page.getByRole('button', {name:'Open quick menu'}).click();
