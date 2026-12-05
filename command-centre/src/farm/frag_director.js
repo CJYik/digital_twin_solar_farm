@@ -233,7 +233,7 @@ async function renderInfo() {
   const worst = t.module || opts.reduce((a, b) => ((b.temp_delta_c || 0) > (a.temp_delta_c || 0) ? b : a)).position;
   pick(worst);
 }
-bus.on('store:telemetry', () => { if (cardInfo) renderInfo(); });
+bus.on('store:telemetry', () => { if (cardInfo && !DASH) renderInfo(); });
 
 /* selection outline for strings */
 const selBox = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1)), new THREE.LineBasicMaterial({ color: 0xffffff }));
@@ -672,6 +672,7 @@ bus.on('store:assets', (list) => { // a page opened mid-task: show the drone or 
 // load reasoning history of open incidents into the agent cards
 async function loadTraces() {
   if (store.replaying) return;
+  if (DASH && dashboardHistory) return;
   for (const inc of store.incidents || []) {
     try {
       const d = await api.incident(inc.incident_id);

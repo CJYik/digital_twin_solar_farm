@@ -23,9 +23,9 @@ The GPU browser-test helper now uses Metal on macOS and D3D11 on Windows rather 
 
 The browser tests use stand-in services. They do not send agent messages to the user's farm, change its clock, or verify real model/connector connectivity.
 
-## Existing Python failures
+## Initial Python failures and follow-up
 
-The full Python suite reports **264 passed, one skipped and five failed**. The same five tests fail when run against an isolated archive of unmodified main at `a211fca`, using the same Python environment. Backend source and Python tests in the integration branch are unchanged from main.
+The initial full Python suite reported **264 passed, one skipped and five failed**. The same five tests failed against an isolated archive of unmodified main at `a211fca`, using the same Python environment. Backend source and Python tests were unchanged from main at that point. The user subsequently requested fixing these failures before pushing; the [credential and deadline follow-up](windows-credentials-and-timeouts.md) describes those changes.
 
 - `tests/test_remote_mcp.py::test_remote_mcp_setup_reviews_tools_before_any_grant`
 - `tests/test_remote_mcp.py::test_agent_calls_only_approved_remote_tools_and_stops_on_change`
@@ -33,4 +33,4 @@ The full Python suite reports **264 passed, one skipped and five failed**. The s
 - `tests/test_supabase_connector.py::test_scoped_access_token_mode`
 - `tests/test_peer_consultation.py::test_root_timeout_fences_child_with_the_original_deadline`
 
-The four connector failures reach `backend/connector_secrets.py`, which calls `os.fchmod`, unavailable on Windows. The timeout test fails either before the specialist starts or when interruption classification differs from the expected timeout. These failures remain visible; no tests were skipped or assertions weakened to hide them. Temporary-directory permission errors from the first run were avoided using a new workspace-local pytest base directory for the complete run.
+The four connector failures reached `backend/connector_secrets.py`, which called `os.fchmod`, unavailable on Windows; Supabase also had a separate Unix-only reader. The timeout test failed either before a cold specialist session started or when interruption classification differed from the expected timeout. Temporary-directory permission errors from the first run were avoided using a new workspace-local pytest base directory for the complete run. The fixes retain the functional assertions and pass the original five cases together with their new regression tests.

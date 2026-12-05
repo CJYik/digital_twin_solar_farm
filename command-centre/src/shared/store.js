@@ -14,6 +14,20 @@ export const store = {
   assets: [], tasks: {}, errors: {}, lastTickAt: 0, asOf: null,
 };
 
+// The embedded farm can display a read-only dashboard snapshot while its live store keeps syncing.
+let displaySnapshot = null;
+export const displayStore = new Proxy(store, { get(target, key) {
+  return displaySnapshot && key in displaySnapshot ? displaySnapshot[key] : target[key];
+} });
+export function setDisplaySnapshot(snapshot) {
+  const previous = displaySnapshot;
+  displaySnapshot = snapshot;
+  for (const key of ['realtime', 'inverters', 'strings', 'emi', 'ess', 'meter', 'weather', 'alarms', 'incidents', 'hotspots', 'telemetry']) {
+    if (['incidents', 'alarms', 'hotspots'].includes(key) && JSON.stringify(previous?.[key]) === JSON.stringify(snapshot?.[key])) continue;
+    bus.emit('store:' + key, displayStore[key]);
+  }
+}
+
 async function load(key, fn, map = (x) => x) {
   try {
     const v = map(await fn());

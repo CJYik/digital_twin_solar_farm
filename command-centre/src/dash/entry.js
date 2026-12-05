@@ -1,16 +1,118 @@
 import { userMessage } from '../shared/uiText.js';
 // VSF Command Centre — live dashboard. All figures come from the platform REST API and SSE.
-import { api, CFG, items, invId, strId, parseStr, normId } from '../shared/api.js';
+import { api, get, CFG, items, invId, strId, parseStr, normId } from '../shared/api.js';
 import { bus } from '../shared/bus.js';
 import { clock, hhmm, dayLabel, dateKey, isoLocal, dayStartMs, tsHHMM, localParts } from '../shared/clock.js';
 import { connectEvents, sseState } from '../shared/sse.js';
 import { clay } from '../shared/avatar.js';
-import { store, startStore, refreshers, invState, stringRatio, STATE_LABEL, fmt, money, AGENT_META, agentKey, N_INV, N_STR, AUX } from '../shared/store.js';
+import { store as liveStore, startStore, refreshAll, refreshers, invState, stringRatio, STATE_LABEL, fmt, money, AGENT_META, agentKey, N_INV, N_STR, AUX } from '../shared/store.js';
 import { MAP_SRC, caseSelection, equipmentInfo, selectionForPick, selectionLabel } from '../shared/mapLink.js';
 import { profileHTML } from './agentCard.js';
 import { hotspotList, hotspotCount } from './droneResult.js';
 import { createChartReplay, observationAt } from './chartReplay.js';
 import { isFrameVisible } from '../shared/visibility.js';
+import { DAY, SAMPLE, normalizeSeries, replayWindow, telemetryAt, recordsAt } from './dayData.js';
+
+let selectedDay = null, followToday = true, daySeries = [], daySnapshot = null, dayRequest = 0;
+let archive = {}, allIncidents = [], allAlarms = [], caseError = '', nextRefresh = performance.now() + 300000;
+let loadingDay = false;
+const store = new Proxy(liveStore, { get(target, key) { return daySnapshot && key in daySnapshot ? daySnapshot[key] : target[key]; } });
+const dayValue = () => selectedDay ?? dayStartMs(clock.nowMs());
+const dayCutoff = () => Math.min(dayValue() + DAY - 1, clock.nowMs() ?? dayValue());
+const historical = () => selectedDay != null && selectedDay < dayStartMs(clock.nowMs());
+const cardReplays = new Map();
+function cardTime(key) { return cardReplays.get(key)?.time ?? dayCutoff(); }
+function cardStore(key) {
+  const replay = cardReplays.get(key);
+  if (!replay?.snapshot) return store;
+  return { ...store, ...replay.snapshot };
+}
+function replaySeries(key) {
+  if (key === 'b') return daySeries.filter(s => [AUX.ess, AUX.meter].includes(s.id));
+  if (key === 'sky') return daySeries.filter(s => s.id === AUX.emi);
+  if (key === 'drone') return [{ points: [...droneTasks.values()].flatMap(t => [t.started_at || t.created_at, t.completed_at || t.done_at])
+    .map(t => ({ t: Date.parse(t), v: 1 })).filter(p => p.t >= dayValue() && p.t <= dayCutoff()) }];
+  return daySeries;
+}
+function eventSnapshot(at) {
+  const incidents = recordsAt([...(archive.hist_incidents || []), ...allIncidents], at).map(i => ({ ...i,
+    targets: typeof i.targets === 'string' ? JSON.parse(i.targets) : i.targets || [],
+  }));
+  const alarms = recordsAt(allAlarms, at).filter(a => !a.cleared_at || Date.parse(a.cleared_at) > at);
+  const tickets = recordsAt([...(archive.hist_tickets || []), ...liveStore.tickets], at)
+    .filter(t => !t.closed_at || Date.parse(t.closed_at) >= dayValue());
+  return { incidents, alarms, tickets, approvals: historical() ? [] : liveStore.approvals };
+}
+
+function mountReplay(key, heading, paint) {
+  const controls = document.createElement('span'); controls.className = 'chartreplay'; controls.setAttribute('role', 'group'); controls.setAttribute('aria-label', `${key} replay`);
+  controls.innerHTML = `<output id="${key}ReplayTime" hidden></output><button id="${key}Replay" type="button" disabled>Replay</button><button id="${key}Restart" type="button" aria-label="Restart ${key} replay" hidden>↺</button>`;
+  heading.append(controls);
+  const button = controls.querySelector('button'), restart = controls.lastElementChild, output = controls.firstElementChild;
+  const entry = { time: null, snapshot: null, window: null, controller: null, series: [] };
+  entry.controller = createChartReplay({ isVisible: () => dashOpen && isFrameVisible(window, { respectPause: false }), onChange: ({ state, progress }) => {
+    button.textContent = state === 'playing' ? 'Pause' : state === 'paused' ? 'Resume' : 'Replay';
+    button.disabled = state === 'unavailable';
+    const replaying = ['playing', 'paused', 'finished'].includes(state);
+    restart.hidden = output.hidden = !replaying;
+    if (replaying && entry.window) {
+      const end = entry.window.end;
+      const step = key === 'drone' ? 1000 : SAMPLE;
+      const time = progress === 1 ? end : Math.min(end, dayValue() + Math.floor((end - dayValue()) * progress / step) * step);
+      if (time === entry.time && entry.snapshot) return;
+      entry.time = time;
+      const sampleAt = Math.min(entry.time, dayValue() + DAY - SAMPLE);
+      entry.snapshot = { ...telemetryAt(entry.series, sampleAt, liveStore.plant), ...eventSnapshot(entry.time) };
+      output.textContent = entry.time === dayValue() + DAY ? '24:00' : hhmm(entry.time);
+    } else { entry.time = null; entry.snapshot = null; }
+    paint();
+  } });
+  cardReplays.set(key, entry);
+  button.addEventListener('click', () => {
+    if (key === 'b') { bView = 'day'; setBatteryView(); }
+    entry.controller.state === 'playing' ? entry.controller.pause() : entry.controller.play();
+  });
+  restart.addEventListener('click', () => entry.controller.restart());
+}
+function resetCardReplays() {
+  for (const [key, entry] of cardReplays) {
+    const relevant = replaySeries(key);
+    entry.series = daySeries;
+    entry.window = replayWindow(dayValue(), relevant, clock.nowMs());
+    entry.controller.load(entry.window.available, entry.window.duration);
+  }
+}
+function pauseReplays() { chartReplay.pause(); for (const entry of cardReplays.values()) entry.controller.pause(); }
+
+async function loadDay({ reset = true } = {}) {
+  if (!clock.ready) return;
+  const request = ++dayRequest, day = dayValue(); loadingDay = true;
+  $('dashboardDate').setAttribute('aria-busy', 'true');
+  if (reset) $('dateStatus').textContent = `Loading ${dayLabel(day)}…`;
+  const ids = [...Array.from({ length: 12 }, (_, i) => invId(i + 1)), ...Object.values(AUX)];
+  const metrics = ['ac_power_kw', 'energy_today_kwh', 'state_code', 'internal_temp_c', 'irradiance_w_m2', 'irradiation_today_kwh_m2', 'module_temp_c', 'ambient_temp_c', 'wind_speed_m_s', 'wind_direction_deg', 'power_kw', 'soc', 'soh', 'active_power_kw', 'power_factor', 'export_energy_today_kwh'];
+  try {
+    const [data, stringData] = await Promise.all([
+      api.history(ids, metrics, isoLocal(day), isoLocal(day + DAY - 1)),
+      api.history(Array.from({ length: 216 }, (_, i) => strId(Math.floor(i / 18) + 1, i % 18 + 1)),
+        ['current_a', 'voltage_v', 'baseline_ratio'], isoLocal(day), isoLocal(day + DAY - 1)),
+    ]);
+    if (request !== dayRequest) return;
+    daySeries = normalizeSeries({ series: [...data.series, ...stringData.series] });
+    daySnapshot = historical() ? { ...telemetryAt(daySeries, Math.min(dayCutoff(), day + DAY - SAMPLE), liveStore.plant), ...eventSnapshot(dayCutoff()) } : null;
+    if (reset) resetCardReplays();
+    else for (const [key, entry] of cardReplays) if (!entry.controller.active) {
+      const relevant = replaySeries(key);
+      entry.series = daySeries; entry.window = replayWindow(day, relevant, clock.nowMs()); entry.controller.load(entry.window.available, entry.window.duration);
+    }
+    $('dateStatus').textContent = historical() ? 'Historical data' : 'Live · updates every 5 min';
+    refreshAllViews(); paintCases(); renderClips();
+  } catch (e) {
+    if (request !== dayRequest) return;
+    daySeries = []; daySnapshot = { ...telemetryAt([], dayCutoff()), ...eventSnapshot(dayCutoff()) }; resetCardReplays();
+    $('dateStatus').textContent = `Data unavailable: ${userMessage(e)}`; refreshAllViews();
+  } finally { if (request === dayRequest) { loadingDay = false; $('dashboardDate').removeAttribute('aria-busy'); } }
+}
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -25,7 +127,7 @@ addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('agCard').clas
 let dashOpen = true;
 function back() {
   dashOpen = false;
-  chartReplay.pause();
+  pauseReplays();
   if (window.parent && window.parent !== window) window.parent.postMessage({ type: 'vsf:dashboard-close' }, location.origin);
   else location.href = 'index.html';
 }
@@ -59,9 +161,8 @@ function headerClock() {
   c.querySelector('i').style.background = !live ? 'var(--bad)' : clock.paused ? 'var(--warn)' : 'var(--ok)';
   c.querySelector('span').textContent = `${dayLabel(ms)} · ${hhmm(ms)} · ${!live ? 'offline' : clock.paused ? 'paused' : 'live'}`;
   // countdown to the next 5-minute data point, in real seconds
-  const left = 300000 - ((clock.nowMs() ?? ms) % 300000);
-  const real = clock.paused ? null : left / Math.max(1, clock.speed) / 1000;
-  $('cdt').textContent = real == null ? 'paused' : real > 90 ? `${Math.ceil(real / 60)} min` : `${Math.ceil(real)} s`;
+  const left = Math.max(0, nextRefresh - performance.now()), real = left / 1000;
+  $('cdt').textContent = real > 90 ? `${Math.ceil(real / 60)} min` : `${Math.ceil(real)} s`;
   $('cd').setAttribute('stroke-dashoffset', String((left / 300000) * 50.3));
 }
 setInterval(headerClock, 500);
@@ -94,7 +195,8 @@ function drawGauge(v) {
   for (const i of [0, 2, 4]) { const a = a0 + (a1 - a0) * (i / 4), [x, y] = at(a, r + 17); const t = el('text', { x, y: y + 4, 'text-anchor': 'middle', 'font-size': 10, fill: '#6f7a89' }, s); t.textContent = Math.round((CAP_AC * i) / 4 / 100) / 10 + 'k'; }
 }
 function paintPower() {
-  const rt = store.realtime || {};
+  const rt = cardStore('p').realtime || {};
+  $('powerTitle').textContent = historical() || cardReplays.get('p')?.snapshot ? 'AC power' : 'Live AC power';
   $('gnum').textContent = rt.ac_power_kw == null ? '—' : fmt(rt.ac_power_kw, 0);
   $('gSub').textContent = rt.ac_power_kw == null ? 'kW' : `kW · ${Math.round((rt.ac_power_kw / CAP_AC) * 100)}% of AC capacity`;
   $('tE').textContent = fmt(rt.energy_today_kwh, 0);
@@ -105,7 +207,8 @@ function paintPower() {
 
 /* ---------------- battery & grid ---------------- */
 function paintBattery() {
-  const e = store.ess || {}, m = store.meter || {}, l = store.acd || {};
+  const data = cardStore('b'), e = data.ess || {}, m = data.meter || {}, l = data.acd || {};
+  document.querySelector('[data-bv="now"]').textContent = historical() ? 'Snapshot' : 'Now';
   const soc = e.soc != null ? e.soc * (e.soc <= 1 ? 100 : 1) : null;
   $('bSoc').textContent = soc == null ? '—' : Math.round(soc) + '%';
   $('bLvl').setAttribute('transform', `translate(0 ${soc == null ? 120 : 126 - (soc / 100) * 116})`);
@@ -120,26 +223,30 @@ function paintBattery() {
 let bView = 'now';
 document.querySelectorAll('[data-bv]').forEach((b) => b.addEventListener('click', () => {
   bView = b.dataset.bv;
-  document.querySelectorAll('[data-bv]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
-  $('bNow').hidden = bView !== 'now'; $('bDayV').hidden = bView !== 'day'; $('bDay').hidden = bView !== 'day';
-  if (bView === 'day') drawBatteryDay();
+  setBatteryView();
 }));
-$('bDay').addEventListener('change', drawBatteryDay);
+function setBatteryView() {
+  document.querySelectorAll('[data-bv]').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.bv === bView)));
+  $('bNow').hidden = bView !== 'now'; $('bDayV').hidden = bView !== 'day';
+  if (bView === 'day') drawBatteryDay();
+}
 const seriesOf = (d, id, metric) => { const s = (d && d.series || []).find((x) => x.id === id && x.metric === metric); return s ? s.points.map((p) => (Array.isArray(p) ? { t: Date.parse(p[0]), v: p[1] } : { t: Date.parse(p.t || p.ts || p.time), v: p.v != null ? p.v : p.value })) : []; };
-async function drawBatteryDay() {
-  const day = +$('bDay').value || dayStartMs(clock.nowMs());
+function drawBatteryDay() {
+  const day = dayValue();
   const svg = $('bsvg'); svg.innerHTML = '';
-  let d;
-  try { d = await api.history([AUX.ess, AUX.meter], ['soc', 'power_kw', 'active_power_kw'], isoLocal(day), isoLocal(day + 86400000 - 1), '5m'); }
-  catch (e) { svg.innerHTML = `<text x="10" y="20" fill="#a3adba" font-size="12">History unavailable: ${esc(userMessage(e))}</text>`; return; }
-  const soc = seriesOf(d, AUX.ess, 'soc'), pw = seriesOf(d, AUX.ess, 'power_kw'), gr = seriesOf(d, AUX.meter, 'active_power_kw');
-  const W = svg.clientWidth || 300, H = svg.clientHeight || 170, pad = 22;
+  const at = cardTime('b'), source = cardReplays.get('b')?.snapshot ? cardReplays.get('b').series : daySeries;
+  const pts = (id, metric) => (source.find(s => s.id === id && s.metric === metric)?.points || []).filter(p => p.t <= at);
+  const soc = pts(AUX.ess, 'soc'), pw = pts(AUX.ess, 'power_kw'), gr = pts(AUX.meter, 'active_power_kw');
+  const W = svg.clientWidth || 300, H = svg.clientHeight || 210, pad = 40;
   svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
-  const X = (t) => pad + ((t - day) / 86400000) * (W - pad - 6), Yp = (v) => H / 2 - (v / 600) * (H / 2 - 10), Ys = (v) => H - 14 - v * (H - 28), Yg = (v) => H - 14 - Math.max(0, v) / 2400 * (H - 28);
+  const X = (t) => pad + ((t - day) / 86400000) * (W - pad - 26), Yp = (v) => H / 2 - (v / 600) * (H / 2 - 10), Ys = (v) => H - 14 - v * (H - 28), Yg = (v) => H - 14 - Math.max(0, v) / 2400 * (H - 28);
   for (let h = 0; h <= 24; h += 6) { el('line', { x1: X(day + h * 3600000), x2: X(day + h * 3600000), y1: 6, y2: H - 14, stroke: 'rgba(255,255,255,.06)' }, svg); el('text', { x: X(day + h * 3600000), y: H - 2, 'font-size': 10, fill: '#6f7a89', 'text-anchor': 'middle' }, svg).textContent = `${String(h).padStart(2, '0')}:00`; }
   for (const p of pw) if (p.v) el('rect', { x: X(p.t), width: Math.max(1, (W - pad) / 288), y: Math.min(Yp(0), Yp(p.v)), height: Math.abs(Yp(p.v) - Yp(0)), fill: p.v > 0 ? 'rgba(123,224,166,.6)' : 'rgba(240,162,58,.7)' }, svg);
-  const line = (pts, Y, color, w = 2) => { const v = pts.filter((p) => p.v != null); if (v.length > 1) el('path', { d: v.map((p, i) => `${i ? 'L' : 'M'}${X(p.t).toFixed(1)} ${Y(p.v).toFixed(1)}`).join(''), stroke: color, 'stroke-width': w, fill: 'none' }, svg); };
+  const line = (pts, Y, color, w = 2) => { let path = '', previous = null; for (const p of pts) { if (p.v == null) { previous = null; continue; } path += `${previous != null && p.t - previous <= SAMPLE ? 'L' : 'M'}${X(p.t).toFixed(1)} ${Y(p.v).toFixed(1)}`; previous = p.t; } if (path) el('path', { d: path, stroke: color, 'stroke-width': w, fill: 'none' }, svg); };
   line(gr, Yg, '#1aa3c4', 1.5); line(soc, Ys, '#7be0a6', 2.2);
+  for (const value of [0, 50, 100]) el('text', { x: 2, y: Ys(value / 100) + 4, 'font-size': 10, fill: '#a3adba' }, svg).textContent = `${value}%`;
+  if (![soc, pw, gr].some(points => points.some(p => p.v != null))) el('text', { x: pad + 10, y: 25, 'font-size': 12, fill: '#a3adba' }, svg).textContent = loadingDay ? 'Loading history…' : 'No observations at this time';
+  $('btip').style.opacity = 0;
 }
 
 /* ---------------- agents group + agent card ---------------- */
@@ -260,13 +367,19 @@ function ensureMap() {
 }
 addEventListener('message', (e) => {
   if (e.origin !== location.origin || !map3d || e.source !== map3d.frame.contentWindow || !e.data) return;
-  if (e.data.type === 'vsf:map-ready') map3d.post({ mode: mapMode, select: selected, silent: true });
+  if (e.data.type === 'vsf:map-ready') { map3d.post({ mode: mapMode, select: selected, silent: true }); paintMap(); }
   if (e.data.type === 'vsf:map-select') selectOnMap(selectionForPick(e.data.info, store.incidents, selected?.incidentId));
 });
 function paintMap() {
   ensureMap();
-  const busy = (store.assets || []).find((a) => a.type === 'drone' && a.status === 'busy');
+  const data = cardStore('map'), replaying = !!cardReplays.get('map')?.snapshot;
+  const busy = (data.assets || []).find((a) => a.type === 'drone' && a.status === 'busy');
   $('legendDrone').textContent = busy ? `Drone ${busy.asset_id} in the air` : '';
+  $('mapTitle').textContent = historical() ? '3D plant · historical' : replaying ? '3D plant · replay' : 'Live 3D plant';
+  map3d.post({ farmTime: historical() || replaying ? cardTime('map') : clock.nowMs(), historical: historical() || replaying, snapshot: {
+    realtime: data.realtime, inverters: data.inverters, strings: data.strings, emi: data.emi, ess: data.ess, meter: data.meter,
+    weather: data.weather, alarms: data.alarms, incidents: data.incidents, hotspots: data.hotspots,
+  } });
 }
 document.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => {
   document.querySelectorAll('[data-mode]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
@@ -374,46 +487,58 @@ const chartReplay = createChartReplay({
 });
 $('cReplay').addEventListener('click', () => chartReplay.state === 'playing' ? chartReplay.pause() : chartReplay.play());
 $('cRestart').addEventListener('click', () => chartReplay.restart());
-document.addEventListener('visibilitychange', () => { if (document.hidden) chartReplay.pause(); });
-addEventListener('pagehide', () => chartReplay.pause());
+document.addEventListener('visibilitychange', () => { if (document.hidden) pauseReplays(); });
+addEventListener('pagehide', pauseReplays);
 
 function installChartReplay(svg, plot, series, day, X, H, padB, W, Y, label) {
   const points = series.flat().filter(p => Number.isFinite(p.t));
-  const end = points.reduce((last, p) => Math.max(last, p.t), day);
+  const window = replayWindow(day, series.map(points => ({ points })), clock.nowMs()), end = window.end;
   const defs = el('defs', {}, svg), clip = el('clipPath', { id: 'chart-replay-clip', clipPathUnits: 'userSpaceOnUse' }, defs);
   const rect = el('rect', { x: X(day), y: 0, width: X(day + 86400000) - X(day), height: H }, clip);
   plot.setAttribute('clip-path', 'url(#chart-replay-clip)');
   const cursor = el('line', { y1: 4, y2: H - padB, stroke: 'rgba(255,255,255,.55)', 'stroke-width': 1, 'stroke-dasharray': '3 3', visibility: 'hidden' }, svg);
   paintReplay = (state, progress) => {
     const replaying = ['playing', 'paused', 'finished'].includes(state);
-    replayTime = replaying ? day + Math.floor((end - day) * progress / 300000) * 300000 : Infinity;
+    replayTime = replaying ? day + Math.floor((end - day) * progress / SAMPLE) * SAMPLE : Infinity;
     rect.setAttribute('width', String(X(replaying ? replayTime : day + 86400000) - X(day)));
     cursor.setAttribute('visibility', replaying ? 'visible' : 'hidden');
     if (!replaying) { $('ctip').style.opacity = 0; return; }
-    const x = X(replayTime), point = observationAt(series[0], replayTime);
+    const sampleTime = Math.min(replayTime, day + DAY - SAMPLE);
+    const x = X(replayTime), point = observationAt(series[0], sampleTime);
     cursor.setAttribute('x1', String(x)); cursor.setAttribute('x2', String(x));
-    $('cReplayTime').textContent = hhmm(replayTime);
+    $('cReplayTime').textContent = replayTime === day + DAY ? '24:00' : hhmm(replayTime);
     const tip = $('ctip');
-    tip.textContent = label(replayTime, series.map(pts => observationAt(pts, replayTime)));
+    tip.textContent = label(sampleTime, series.map(pts => observationAt(pts, sampleTime)));
     tip.style.left = Math.max(100, Math.min(W - 100, x)) + 'px';
     tip.style.top = (point && point.v != null ? Y(point.v) : H - padB) + 'px';
     tip.style.opacity = 1;
   };
-  chartReplay.load(end > day && points.some(p => p.v != null));
+  chartReplay.load(points.some(p => p.v != null), window.duration);
 }
 document.querySelectorAll('[data-v]').forEach((b) => b.addEventListener('click', () => {
   cView = b.dataset.v; document.querySelectorAll('[data-v]').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); drawChart();
 }));
-$('cDay').addEventListener('change', drawChart);
+$('dashboardDate').addEventListener('change', () => {
+  followToday = $('dashboardDate').value === 'today';
+  selectedDay = followToday ? dayStartMs(clock.nowMs()) : Number($('dashboardDate').value);
+  pauseReplays(); daySeries = []; daySnapshot = { ...telemetryAt([], dayCutoff()), ...eventSnapshot(dayCutoff()) };
+  chartReplay.load(false); chartSeq++;
+  if (selected?.incidentId) {
+    const incident = daySnapshot.incidents.find(i => i.incident_id === selected.incidentId);
+    selected = { ...selected, incidentId: incident?.incident_id, status: incident?.status, targets: incident?.targets || [] };
+    map3d?.post({ select: selected, silent: true });
+  }
+  resetCardReplays(); refreshAllViews(); paintCases(); renderClips(); loadDay();
+});
 function fillDays() {
   const now = clock.nowMs(); if (now == null) return;
   const today = dayStartMs(now), start = Date.parse('2026-09-01T00:00:00+08:00');
-  for (const sel of [$('cDay'), $('bDay')]) {
-    const cur = sel.value;
+  if (followToday) selectedDay = today;
+  for (const sel of [$('dashboardDate')]) {
     const opts = [];
-    for (let d = today, n = 0; d >= start && n < 120; d -= 86400000, n++) opts.push(`<option value="${d}">${n === 0 ? 'Today · ' : n === 1 ? 'Yesterday · ' : ''}${dayLabel(d + 3600000)}</option>`);
+    for (let d = today, n = 0; d >= start; d -= DAY, n++) opts.push(`<option value="${n === 0 ? 'today' : d}">${n === 0 ? 'Today · ' : n === 1 ? 'Yesterday · ' : ''}${dayLabel(d + 3600000)}</option>`);
     const html = opts.join('');
-    if (sel.dataset.today !== String(today)) { sel.innerHTML = html; sel.dataset.today = String(today); if (cur && opts.some((o) => o.includes(`"${cur}"`))) sel.value = cur; }
+    if (sel.dataset.today !== String(today)) { sel.innerHTML = html; sel.dataset.today = String(today); sel.value = followToday ? 'today' : String(selectedDay); }
   }
 }
 let chartSeq = 0;
@@ -423,8 +548,7 @@ async function drawChart({ resetReplay = true } = {}) {
   paintReplay = null; replayTime = Infinity; chartReplay.load(false);
   $('ctip').style.opacity = 0;
   fillDays();
-  const my = ++chartSeq, svg = $('csvg'), day = +$('cDay').value || dayStartMs(clock.nowMs());
-  $('cDay').hidden = cView === 'days';
+  const my = ++chartSeq, svg = $('csvg'), day = dayValue();
   $('cReplay').parentElement.hidden = cView === 'days';
   svg.onmousemove = null; svg.onmouseleave = null;
   const W = svg.clientWidth || 400, H = svg.clientHeight || 200, padL = 36, padB = 18;
@@ -433,7 +557,7 @@ async function drawChart({ resetReplay = true } = {}) {
   const X = (t) => padL + ((t - day) / 86400000) * (W - padL - 8);
   const axisT = () => { for (let h = 0; h <= 24; h += 3) { el('line', { x1: X(day + h * 3600000), x2: X(day + h * 3600000), y1: 4, y2: H - padB, stroke: 'rgba(255,255,255,.06)' }, svg); el('text', { x: X(day + h * 3600000), y: H - 4, 'font-size': 10, fill: '#6f7a89', 'text-anchor': 'middle' }, svg).textContent = String(h).padStart(2, '0'); } };
   let plot = svg;
-  const path = (pts, Y, color, w = 2, dash) => { let d = '', pen = false, prev = null; for (const p of pts) { if (p.v == null || (prev && p.t - prev > 1200000)) { pen = false; } if (p.v != null) { d += `${pen ? 'L' : 'M'}${X(p.t).toFixed(1)} ${Y(p.v).toFixed(1)}`; pen = true; prev = p.t; } } if (d) el('path', { d, stroke: color, 'stroke-width': w, fill: 'none', ...(dash ? { 'stroke-dasharray': dash } : {}) }, plot); };
+  const path = (pts, Y, color, w = 2, dash) => { let d = '', pen = false, prev = null; for (const p of pts) { if (p.v == null || (prev && p.t - prev > SAMPLE)) { pen = false; } if (p.v != null) { d += `${pen ? 'L' : 'M'}${X(p.t).toFixed(1)} ${Y(p.v).toFixed(1)}`; pen = true; prev = p.t; } } if (d) el('path', { d, stroke: color, 'stroke-width': w, fill: 'none', ...(dash ? { 'stroke-dasharray': dash } : {}) }, plot); };
   try {
     if (cView === 'plant') {
       $('ctitle').textContent = 'Power and sunlight';
@@ -443,7 +567,10 @@ async function drawChart({ resetReplay = true } = {}) {
       const Y = (v) => H - padB - (v / CAP_AC) * (H - padB - 8), Yi = (v) => H - padB - (v / 1100) * (H - padB - 8);
       for (let k = 0; k <= 4; k++) el('text', { x: padL - 4, y: Y((CAP_AC * k) / 4) + 3, 'font-size': 9.5, fill: '#6f7a89', 'text-anchor': 'end' }, svg).textContent = Math.round((CAP_AC * k) / 4);
       plot = el('g', { 'data-chart-curves': '' }, svg);
-      if (ac.length) el('path', { d: `M${X(ac[0].t)} ${Y(0)}` + ac.filter((p) => p.v != null).map((p) => `L${X(p.t).toFixed(1)} ${Y(p.v).toFixed(1)}`).join('') + `L${X(ac[ac.length - 1].t)} ${Y(0)}Z`, fill: 'rgba(245,166,35,.16)' }, plot);
+      let segment = [];
+      const fillSegment = () => { if (segment.length) el('path', { d: `M${X(segment[0].t)} ${Y(0)}` + segment.map(p => `L${X(p.t).toFixed(1)} ${Y(p.v).toFixed(1)}`).join('') + `L${X(segment.at(-1).t)} ${Y(0)}Z`, fill: 'rgba(245,166,35,.16)' }, plot); segment = []; };
+      for (const p of ac) { if (p.v == null || (segment.length && p.t - segment.at(-1).t > SAMPLE)) fillSegment(); if (p.v != null) segment.push(p); }
+      fillSegment();
       path(irr, Yi, '#4cc3dd', 1.4, '3 3'); path(ac, Y, '#f5a623', 2.2);
       $('clegend').innerHTML = '<span><i style="background:#f5a623"></i>Plant AC power (kW)</span><span><i style="background:#4cc3dd"></i>Irradiance (W/m², right scale 0–1,100)</span>';
       $('csrc').innerHTML = '<b>GET /history/chart?ids=INV-01…INV-12,EMI-01&amp;metrics=ac_power_kw,irradiance_w_m2&amp;interval=5m</b> (plant = sum of inverters)';
@@ -470,7 +597,7 @@ async function drawChart({ resetReplay = true } = {}) {
         (t, readings) => `${hhmm(t)} · PV01 ${fmt(readings[0]?.v, 1)} A`);
     } else {
       $('ctitle').textContent = 'Energy, last 14 days';
-      const now = clock.nowMs();
+      const now = dayCutoff();
       const d = await api.energy(dateKey(now - 14 * 86400000), dateKey(now), '1d');
       if (my !== chartSeq) return; clear();
       const rows = items(d).slice(-14);
@@ -513,19 +640,27 @@ async function collectDroneTasks() {
     try { const t = await api.task(id); if (t && (t.type === 'drone_inspection' || !t.type)) droneTasks.set(id, t); } catch (e) { /* not found */ }
   }
   renderClips();
+  const replay = cardReplays.get('drone');
+  if (replay && !replay.controller.active) { replay.series = daySeries; replay.window = replayWindow(dayValue(), replaySeries('drone'), clock.nowMs()); replay.controller.load(replay.window.available, replay.window.duration); }
 }
 function renderClips() {
-  const list = [...droneTasks.values()].sort((a, b) => String(b.started_at || '').localeCompare(String(a.started_at || '')));
-  if (!vTask && list.length) vTask = list[0].task_id;
+  const list = visibleDroneTasks();
+  if (!list.some(t => t.task_id === vTask)) vTask = list[0]?.task_id ?? null;
   $('clips').innerHTML = list.map((t) => `<button type="button" class="quickd" data-task="${esc(t.task_id)}" aria-pressed="${t.task_id === vTask}" style="padding:5px 9px;border-radius:9px;border:1px solid var(--line);background:${t.task_id === vTask ? 'rgba(255,255,255,.16)' : 'rgba(255,255,255,.04)'};font-size:11.5px;cursor:pointer;color:inherit;white-space:nowrap">${esc(t.task_id)} · ${esc(String(t.started_at || '').slice(5, 10).replace('-', '/'))} ${esc(tsHHMM(t.started_at))}${t.mode === 'thermal' ? ' · IR' : ''}</button>`).join('');
   $('clips').querySelectorAll('[data-task]').forEach((b) => b.addEventListener('click', () => { vTask = b.dataset.task; vOpts = null; renderClips(); drawDrone(); }));
   drawDrone();
 }
+function visibleDroneTasks() {
+  return recordsAt([...droneTasks.values()], cardTime('drone'))
+    .filter(t => Date.parse(t.started_at || t.created_at) >= dayValue())
+    .sort((a, b) => String(b.started_at || b.created_at || '').localeCompare(String(a.started_at || a.created_at || '')));
+}
 async function drawDrone() {
-  const t = droneTasks.get(vTask);
+  const t = visibleDroneTasks().find(t => t.task_id === vTask);
   const cv = $('vcv'), vid = $('vvid'), img = $('vimg');
+  vid.pause(); vid.hidden = img.hidden = true; cv.hidden = false;
   if (!t) { $('vMeta').textContent = 'no flight yet'; $('vFind').textContent = ''; paintCanvas(null); return; }
-  const r = t.result || {};
+  const r = typeof t.result === 'string' ? JSON.parse(t.result) : t.result || {};
   $('vMeta').textContent = `${t.task_id} · ${t.asset_id || ''} · ${tsHHMM(t.started_at)}${t.completed_at ? '–' + tsHHMM(t.completed_at) : ''}`;
   $('vFind').textContent = t.status !== 'completed' ? 'In the air…' : `Finding: ${String(r.finding || '—').replace('_', ' ')}${r.coverage != null ? ` · ${Math.round(r.coverage * 100)}% coverage` : ''}${hotspotCount(r) ? ` · ${hotspotCount(r)} hotspot(s)` : ''}`;
   const media = (r.media || []).find((m) => m.url && (vMode === 'ir' ? /ir|therm/i.test(m.kind || m.media_id || '') || m.type === 'image' : true));
@@ -537,7 +672,7 @@ async function drawDrone() {
   // no media attached: draw the inspected strings from live data
   const targets = (t.targets || []).map(normId);
   const str = targets.map(parseStr).filter(Boolean);
-  if (vMode === 'ir' && str.length && str[0].inv === 12 && !vOpts) {
+  if (!historical() && !cardReplays.get('drone')?.snapshot && vMode === 'ir' && str.length && str[0].inv === 12 && !vOpts) {
     try { vOpts = items(await api.optimizers(strId(12, str[0].pv))); } catch (e) { vOpts = []; }
   }
   paintCanvas({ t, r, str });
@@ -580,7 +715,7 @@ bus.on('ev:task.completed', (ev) => { if (ev.data.type === 'drone_inspection') {
 
 /* ---------------- sky & site ---------------- */
 function paintSky() {
-  const e = store.emi || {}, w = store.weather || {};
+  const data = cardStore('sky'), e = data.emi || {}, w = data.weather || {};
   $('e1').textContent = fmt(e.irradiance_w_m2, 0);
   $('e2').textContent = e.module_temp_c == null ? '—' : `${fmt(e.module_temp_c, 1)} °C`;
   $('e3').textContent = `${e.ambient_temp_c == null ? '—' : fmt(e.ambient_temp_c, 1) + ' °C'} · ${w.humidity_pct == null ? '—' : w.humidity_pct + '%'}`;
@@ -594,7 +729,7 @@ function paintSky() {
 }
 function drawSun() {
   const s = $('sun'); s.innerHTML = '';
-  const ms = clock.nowMs(); if (ms == null) return;
+  const ms = cardTime('sky'); if (ms == null) return;
   const lat = (store.plant && store.plant.latitude) || 3.03;
   const t = localParts(ms), hour = t.h + t.mi / 60;
   // simple day arc 07:05–19:10 (Selangor, December); position from plant time
@@ -604,14 +739,14 @@ function drawSun() {
   for (const [x, txt] of [[10, '07:06'], [250, '19:09']]) el('text', { x, y: 95, 'font-size': 9, fill: '#6f7a89', 'text-anchor': 'middle' }, s).textContent = txt;
   if (k >= 0 && k <= 1) {
     const x = 10 + 240 * k, y = (1 - k) * (1 - k) * 86 + 2 * (1 - k) * k * -20 + k * k * 86;
-    const irr = (store.emi || {}).irradiance_w_m2 || 0;
+    const irr = (cardStore('sky').emi || {}).irradiance_w_m2 || 0;
     el('circle', { cx: x, cy: y, r: 14, fill: 'rgba(255,207,128,.25)' }, s);
     el('circle', { cx: x, cy: y, r: 7, fill: irr > 300 ? '#ffd76a' : '#c9b48a' }, s);
   } else el('text', { x: 130, y: 60, 'font-size': 11, fill: '#6f7a89', 'text-anchor': 'middle' }, s).textContent = 'Night';
   void lat;
 }
 function paintForecast() {
-  const f = store.forecast || [];
+  const f = cardStore('sky').forecast || [];
   $('fc').innerHTML = f.slice(0, 6).map((x) => {
     const rp = x.rain_probability != null ? x.rain_probability : (x.rain_prob != null ? x.rain_prob / 100 : null);
     const cc = x.cloud_cover != null ? x.cloud_cover : (x.cloud_pct != null ? x.cloud_pct / 100 : null);
@@ -636,7 +771,7 @@ function paintEvents() {
   $('fN').textContent = inc.length;
   const rows = [
     ...alarms.map((a) => ({ c: SEV[a.severity] || 'var(--warn)', t: `${a.device_id} · ${a.name}`, s: a.cause || a.severity, time: tsHHMM(a.raised_at), click: selectionForPick(equipmentInfo(normId(a.device_id)), inc, selected?.incidentId) })),
-    ...anomalies.map(a => ({ c: 'var(--warn)', t: a.rule || 'Anomaly', s: [a.anomaly_id, ...(a.targets || [])].join(' · '), time: tsHHMM(a.detected_at), click: caseSelection(inc.find(i => i.incident_id === a.incident_id) || { ...a, status: '' }) })),
+    ...recordsAt(anomalies, dayCutoff()).map(a => ({ c: 'var(--warn)', t: a.rule || 'Anomaly', s: [a.anomaly_id, ...(a.targets || [])].join(' · '), time: tsHHMM(a.detected_at), click: caseSelection(inc.find(i => i.incident_id === a.incident_id) || { ...a, status: '' }) })),
     ...inc.map((i) => { const m = AGENT_META[agentKey(i.assignee)]; return { c: m ? m.color : 'var(--warn)', t: i.title, s: `${i.incident_id} · ${String(i.status || '').replace('_', ' ')}${m ? ' · ' + m.name : ''}`, time: tsHHMM(i.updated_at || i.created_at), click: caseSelection(i) }; }),
   ];
   $('evl').innerHTML = rows.length ? rows.map((r, n) => `<li class="${r.click ? 'click' : ''}" data-n="${n}"><i style="background:${r.c}"></i><span>${esc(r.t)}<small>${esc(r.s)}</small></span><time class="mono">${esc(r.time)}</time></li>`).join('') : '<li><i style="background:var(--ok)"></i><span>No active alarms or open incidents</span><time></time></li>';
@@ -653,7 +788,7 @@ function paintTickets() {
     const steps = [{ ts: t.opened_at, text: `Ticket opened with ${t.vendor_name || t.vendor_id}`, done: true }];
     for (const r of t.replies || []) steps.push({ ts: r.ts, text: r.text, done: true });
     if (t.isolation) steps.push({ ts: t.isolation.at, text: `Isolation ${t.isolation.target}: ${t.isolation.status.replace('_', ' ')}`, done: t.isolation.status !== 'pending_approval', now: t.isolation.status === 'pending_approval' });
-    if (t.visit) steps.push({ ts: t.visit.at, text: `${t.visit.who || 'Technician'} ${t.visit.status}${t.visit.result ? ' · ' + t.visit.result : ''}`, done: t.visit.status === 'completed', now: t.visit.status === 'arrived' });
+    if (t.visit && Date.parse(t.visit.at) <= dayCutoff()) steps.push({ ts: t.visit.at, text: `${t.visit.who || 'Technician'} ${t.visit.status}${t.visit.result ? ' · ' + t.visit.result : ''}`, done: t.visit.status === 'completed', now: t.visit.status === 'arrived' });
     const lastReply = (t.replies || []).slice(-1)[0];
     if (t.status !== 'closed' && !t.visit && lastReply && lastReply.visit_at) steps.push({ ts: lastReply.visit_at, text: 'Technician visit scheduled', next: true });
     steps.sort((a, b) => String(a.ts).localeCompare(String(b.ts)));
@@ -682,24 +817,53 @@ function similarTo(c) {
   }
   return out;
 }
-async function loadCases() { try { cases = items(await api.incidents({ source: 'historical' })); } catch (e) { cases = []; } paintCases(); }
+async function allPages(path, params = {}) {
+  const rows = [], seen = new Set(); let cursor;
+  do {
+    const data = await get(path, { ...params, limit: 50, cursor }); rows.push(...items(data));
+    cursor = data.next_cursor || data.cursor_next;
+    if (data.truncated && !cursor) throw new Error('Case history is incomplete.');
+    if (cursor && seen.has(cursor)) throw new Error('History pagination repeated a page.');
+    if (cursor) seen.add(cursor);
+  } while (cursor);
+  return rows;
+}
+async function loadCases() {
+  const results = await Promise.allSettled([
+    get(`/plants/${encodeURIComponent(CFG.plantId)}/history-records`), allPages('/incidents'), allPages('/alarms', { plant_id: CFG.plantId }),
+  ]);
+  if (results[0].status === 'fulfilled') archive = results[0].value;
+  if (results[1].status === 'fulfilled') allIncidents = results[1].value;
+  if (results[2].status === 'fulfilled') allAlarms = results[2].value;
+  cases = [...new Map([...(archive.hist_incidents || []), ...allIncidents].map(c => [c.incident_id, c])).values()];
+  for (const task of archive.hist_tasks || []) if ((task.kind || task.type) === 'drone_inspection') {
+    const params = typeof task.params === 'string' ? JSON.parse(task.params) : task.params || {};
+    droneTasks.set(task.task_id, { ...task, ...params, started_at: task.created_at, completed_at: task.done_at, type: task.kind, status: task.done_at ? 'completed' : task.status });
+  }
+  caseError = results[0].status === 'rejected' ? 'Historical source unavailable' : results[1].status === 'rejected' ? 'Recent cases unavailable' : '';
+  if (historical()) daySnapshot = { ...daySnapshot, ...eventSnapshot(dayCutoff()) };
+  paintCases(); paintEvents(); paintTickets(); renderClips();
+}
 function paintCases() {
-  $('cases').innerHTML = cases.length ? cases.map((c) => {
+  const expanded = new Set([...$('cases').querySelectorAll('details[open]')].map(el => el.dataset.case));
+  const list = recordsAt(cases, dayCutoff()).sort((a, b) => String(b.opened_at || b.created_at || '').localeCompare(String(a.opened_at || a.created_at || '')));
+  $('caseCount').textContent = `${list.length} cases · through ${dateKey(dayCutoff())}${caseError ? ' · ' + caseError : ''}`;
+  $('cases').innerHTML = list.length ? list.map((c) => {
     const sim = similarTo(c);
-    const result = c.status && isOpenIncident(c) ? 'in progress' : `loss ${fmt(c.loss_kwh, 0)} kWh · ${money(c.cost)}`;
-    return `<li><details><summary><b>${esc(c.title)}${sim.length ? `<span class="sim">like ${esc(sim.join(', '))}</span>` : ''}</b><span>${esc(String(c.opened_at || '').slice(5, 10).replace('-', '/'))} · ${esc(c.incident_id)} · ${result}</span></summary>
-      <p><b>Symptom</b> ${esc(c.symptom || '')}</p><p><b>Cause</b> ${esc(c.root_cause || '')}</p><p><b>Fix</b> ${esc(c.resolution || '')}</p></details></li>`;
-  }).join('') : '<li class="empty">No past cases.</li>';
+    const result = c.status && isOpenIncident(c) ? 'in progress' : `loss ${fmt(c.loss_kwh, 0)} kWh · ${money(c.cost_rm ?? c.cost)}`;
+    return `<li><details data-case="${esc(c.incident_id)}"${expanded.has(c.incident_id) ? ' open' : ''}><summary><b>${esc(c.title)}${sim.length ? `<span class="sim">like ${esc(sim.join(', '))}</span>` : ''}</b><span>${esc(String(c.opened_at || c.created_at || '').slice(5, 10).replace('-', '/'))} · ${esc(c.incident_id)} · ${result}</span></summary>
+      <p><b>Symptom</b> ${esc(c.symptom || c.description || 'Not recorded')}</p><p><b>Cause</b> ${esc(c.diagnosis || c.root_cause || 'Not recorded')}</p><p><b>Fix</b> ${esc(c.resolution || 'Not recorded')}</p></details></li>`;
+  }).join('') : `<li class="empty">${caseError || 'No past cases.'}</li>`;
 }
 
 
 /* ---------------- wiring ---------------- */
-function refreshAllViews() { paintPower(); paintBattery(); paintSky(); paintForecast(); paintEvents(); paintTickets(); paintApprovals(); headerStatus(); paintMap(); drawChart(); if (bView === 'day') drawBatteryDay(); }
+function refreshAllViews() { paintPower(); paintBattery(); paintSky(); paintForecast(); paintEvents(); paintTickets(); paintApprovals(); headerStatus(); paintMap(); drawChart({ resetReplay: false }); if (bView === 'day') drawBatteryDay(); }
 bus.on('store:realtime', () => { paintPower(); headerStatus(); });
 bus.on('store:telemetry', () => { paintBattery(); paintSky(); paintMap(); fillDays(); if (selected) renderInfo(); });
 bus.on('store:forecast', paintForecast);
 bus.on('store:alarms', () => { paintEvents(); headerStatus(); });
-bus.on('store:incidents', () => { loadAnomalies(); paintEvents(); headerStatus(); paintCases(); loadTimelines(); collectDroneTasks(); });
+bus.on('store:incidents', () => { loadAnomalies(); paintEvents(); headerStatus(); loadCases(); loadTimelines(); collectDroneTasks(); });
 bus.on('store:tickets', paintTickets);
 bus.on('store:approvals', paintApprovals);
 bus.on('store:agents', () => { if (openAgent) renderAgentCard(); });
@@ -708,18 +872,32 @@ bus.on('store:plant', (p) => { if (p && p.capacity_kwp) $('plantSub').textConten
 // re-draw curves after a tick (new point) or after an action rewrote data
 let chartTimer = null;
 const redrawSoon = (resetReplay = false) => { clearTimeout(chartTimer); chartTimer = setTimeout(() => { drawChart({ resetReplay }); if (bView === 'day') drawBatteryDay(); }, 400); };
-bus.on('tick', () => redrawSoon()); bus.on('data:rewritten', () => redrawSoon(true));
+bus.on('tick', () => { redrawSoon(); if (!loadingDay) loadDay({ reset: false }); }); bus.on('data:rewritten', () => { redrawSoon(true); loadDay(); });
 bus.on('sse:state', headerClock);
 addEventListener('resize', () => redrawSoon(true));
 
 drawGauge(0); paintCanvas(null);
+mountReplay('p', $('powerHeading'), paintPower);
+mountReplay('b', $('batteryHeading'), () => { paintBattery(); if (bView === 'day') drawBatteryDay(); });
+mountReplay('map', $('mapHeading'), paintMap);
+mountReplay('sky', $('skyHeading'), () => { paintSky(); paintForecast(); });
+mountReplay('drone', $('droneHeading'), renderClips);
 clock.start();
 connectEvents();
 startStore();
 loadCases();
-const waitClock = setInterval(() => { if (clock.ready) { clearInterval(waitClock); fillDays(); drawChart(); } }, 300);
+const waitClock = setInterval(() => { if (clock.ready) { clearInterval(waitClock); fillDays(); drawChart(); loadDay(); } }, 300);
+// Real wall-time polling is independent of simulation holds and local card replays.
+setInterval(async () => {
+  if (performance.now() < nextRefresh) return;
+  nextRefresh = performance.now() + 300000;
+  const previousDay = selectedDay;
+  await clock.sync(); fillDays();
+  await refreshAll(); await loadCases();
+  await loadDay({ reset: previousDay !== selectedDay });
+}, 1000);
 if (parent !== window) parent.postMessage({ type: 'vsf:map-ready' }, location.origin);
-window.__dash = { store, get map() { return map3d; } };
+window.__dash = { store, get map() { return map3d; }, get selectedDay() { return selectedDay; }, cardReplays };
 
 
 // "EMI-01" in the Sky & site card selects the weather station on the 3D map

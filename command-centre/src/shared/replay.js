@@ -5,7 +5,9 @@ import { emitPlatformEvent } from './eventTypes.js';
 
 // while a replay runs, live platform events are held back (sse.js), so they cannot move the replayed scene
 let held = false;
-export const liveHeld = () => held;
+let dashboardHistory = false;
+export const liveHeld = () => held || dashboardHistory;
+export const setDashboardHistory = on => { dashboardHistory = !!on; };
 
 /** Wraps a live refresh so it does nothing while a replay runs. */
 export const liveOnly = (store, fn) => (...args) => (store.replaying ? undefined : fn(...args));

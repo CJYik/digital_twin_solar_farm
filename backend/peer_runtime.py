@@ -263,8 +263,9 @@ class PeerConsultations:
         if memory:
             messages.append({"role": "user", "content": memory})
         account, code, detail = None, "interrupted", "The original conversation interrupted this specialist."
+        deadline = asyncio.timeout_at(child.deadline)
         try:
-            async with asyncio.timeout(child.deadline - monotonic()):
+            async with deadline:
                 value, gateway = await self.runtime.run_chat(
                     child, trace, messages, output_type=SpecialistFinding, parent_gateway=parent_gateway,
                 )
@@ -276,7 +277,7 @@ class PeerConsultations:
                 account = AssigneeAccount(**value.model_dump())
                 code, detail = "validated", "The specialist returned a schema-valid finding."
         except asyncio.CancelledError:
-            if monotonic() >= child.deadline:
+            if deadline.expired() or monotonic() >= child.deadline:
                 code, detail = "timeout", "The original conversation deadline elapsed."
             raise
         except (TimeoutError, APITimeoutError):

@@ -1,13 +1,11 @@
 """Supabase source lifecycle over the connector registry and authority generations."""
 
 import json
-import os
-import stat
 from datetime import UTC, datetime
 
 from . import connector_store as registry
 from .connector_contracts import ConnectorError, ConnectorFailure
-from .connector_secrets import secret_changes, secret_path, valid_secret
+from .connector_secrets import read_private_secret as read_secret, secret_changes, valid_secret
 from .seed import PLANT_SCOPE
 from .storage import connect
 from .supabase_contracts import PREFIX, SupabaseConfig, SupabaseConnector, SupabaseSetup, SupabaseTest
@@ -19,19 +17,6 @@ MAX_BLOB = 16 * 1024
 
 def details(db, source_id):
     return db.execute("SELECT * FROM supabase_configurations WHERE source_id = ?", (source_id,)).fetchone()
-
-
-def read_secret(path, ref, limit):
-    if not ref or len(ref) != 32 or any(char not in "0123456789abcdef" for char in ref):
-        return None
-    try:
-        with os.fdopen(os.open(secret_path(path, ref), os.O_RDONLY | os.O_NOFOLLOW), encoding="ascii") as file:
-            if stat.S_IMODE(os.fstat(file.fileno()).st_mode) != 0o600:
-                return None
-            value = file.read(limit + 1)
-            return value if 0 < len(value) <= limit else None
-    except (OSError, UnicodeError):
-        return None
 
 
 def load_credential(path, ref, auth):

@@ -1,6 +1,6 @@
 // Local chart playback only: this controller never reads or changes the farm clock.
 export function createChartReplay({
-  duration = 10000, now = () => performance.now(),
+  duration = 5000, now = () => performance.now(),
   requestFrame = fn => requestAnimationFrame(fn), cancelFrame = id => cancelAnimationFrame(id),
   isVisible = () => true, onChange = () => {},
 } = {}) {
@@ -34,7 +34,7 @@ export function createChartReplay({
   return {
     get state() { return state; },
     get active() { return state === 'playing' || state === 'paused'; },
-    load(ready) { cancel(); available = ready; elapsed = duration; state = ready ? 'idle' : 'unavailable'; emit(); },
+    load(ready, milliseconds = duration) { cancel(); duration = Math.max(1, milliseconds); available = ready; elapsed = duration; state = ready ? 'idle' : 'unavailable'; emit(); },
     play, pause,
     restart() { if (!available) return; cancel(); state = 'idle'; play(); },
   };
