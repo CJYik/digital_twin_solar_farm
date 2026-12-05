@@ -103,6 +103,8 @@ function playReplay(onFinish) {
   S.menu = false; S.confirm = false;
   const speed = Number(window.__replaySpeed) || 1;
   R = {rec, plan: PLANS[S.id], sent: 0, t0: performance.now(), speed, done: false, tick: null, chapter: -1, onFinish};
+  S.controlsHidden = true;
+  farmStage(true); render();
   if (rec) toFarm({action: 'start'});
   step();
 }
@@ -131,7 +133,10 @@ function step() {
       if (cam) toFarm({action: 'focus', on: cam});
     }
   }
-  if (R.sent >= R.plan.length) R.done = true;
+  if (R.sent >= R.plan.length) {
+    R.done = true;
+    if (!R.onFinish) { S.controlsHidden = false; farmStage(true); }
+  }
   if (moved || R.done) render();
   if (!R.done) R.tick = setTimeout(step, 80);
   else if (R.onFinish) R.tick = setTimeout(R.onFinish, TRANSITION_MS / R.speed);

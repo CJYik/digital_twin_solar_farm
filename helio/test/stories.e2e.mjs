@@ -97,11 +97,10 @@ test('playing the story tells it in six captions over the farm and ends on the r
   await play(page).click();
   const caption = page.locator('#stCaption');
   await caption.getByText('Six panel strings are losing power').waitFor();
-  await page.getByRole('button',{name:'Hide controls',exact:true}).click();
+  await page.getByRole('button',{name:'Show controls',exact:true}).waitFor();
   await page.locator('#tfarm').contentFrame().locator('#farmCamera').waitFor({state:'hidden'});
   assert.equal(await page.locator('.st-name').isVisible(),false);
   await page.locator('#stEnd').waitFor({timeout: 15000});
-  await page.getByRole('button',{name:'Show controls',exact:true}).click();
   await page.frameLocator('#tfarm').locator('#farmCamera').waitFor({state:'visible'});
   assert.equal(await page.locator('.st-name').isVisible(),true);
   const end = await page.locator('#stEnd').innerText();
@@ -191,6 +190,7 @@ test('Back to live stops the replay; leaving the story gives the farm its contro
   const page = await openStory('dust', {replaySpeed: 2});
   await play(page).click();
   await page.locator('#stCaption').waitFor();
+  await page.getByRole('button', {name: 'Show controls'}).click();
   await page.getByRole('button', {name: 'Back to live'}).click();
   await play(page).waitFor();
   assert.equal((await farmGot(page)).at(-1).action, 'stop');
