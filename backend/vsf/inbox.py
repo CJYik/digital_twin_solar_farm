@@ -100,15 +100,16 @@ CREATE TABLE IF NOT EXISTS vsf_runs (
 """
 
 
-def claim_key(db: sqlite3.Connection, role: str) -> list[InboxItem]:
+def claim_key(db: sqlite3.Connection, role: str, incident_id: str | None = None) -> list[InboxItem]:
     """Claim the oldest ready wakeup for a role and every other ready wakeup for the same incident.
 
     One run handles them together, so a burst of events for one incident coalesces into one run.
     """
     with db:
         db.execute("BEGIN IMMEDIATE")
-        first = db.execute("SELECT * FROM vsf_inbox WHERE role = ? AND state = 'ready' ORDER BY seq, id LIMIT 1",
-                           (role,)).fetchone()
+        first = db.execute("""SELECT * FROM vsf_inbox WHERE role = ? AND state = 'ready'
+                           AND (? IS NULL OR incident_id = ?) ORDER BY seq, id LIMIT 1""",
+                           (role, incident_id, incident_id)).fetchone()
         if first is None:
             return []
         rows = db.execute("""

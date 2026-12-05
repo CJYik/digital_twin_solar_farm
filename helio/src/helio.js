@@ -3,11 +3,12 @@
 // Helio has no agents or story of its own: without the platform behind the gateway it says the agents are offline.
 import CSS from './helio.css';
 import {mountRadialMenu,menuItems} from './radial-menu.js';
-import {mountAgents,askAgent,setAgentContext} from './agents.js';
+import {mountAgents,askAgent,setAgentContext,enableStoryChat} from './agents.js';
 import {api,items} from '../../command-centre/src/shared/api.js';
 import {clock} from '../../command-centre/src/shared/clock.js';
 import {agentKey} from '../../command-centre/src/shared/store.js';
 import {equipmentInfo,equipmentId,caseSelection,selectionForPick,selectionLabel} from '../../command-centre/src/shared/mapLink.js';
+import {installStoryPicker,selectLiveStory,currentStory,RUN_TITLES} from './story-control.js';
 import {STORIES,STORY_ORDER} from './story.js';
 import {showStory,leaveStory,playAllStories} from './stories.js';
 
@@ -21,6 +22,7 @@ document.body.insertAdjacentHTML("beforeend",`<section id="offline" hidden role=
 <p>Helio shows the farm and the solar-agents agents live, through the team gateway. Nothing is answering at <code>/health</code>.</p>
 <p>Start the platform backend, solar-agents and <code>npm run gateway</code> (see RUN_WITH_BACKEND.md in vsf-command-centre), then open Helio from the gateway, for example <code>http://127.0.0.1:8080/helio.html</code>.</p>
 <button type="button" id="retry" class="btn pri">Try again</button></section>`);
+installStoryPicker();
 
 /* ---------- live views ---------- */
 function syncFarmStory(f){
@@ -117,6 +119,7 @@ document.addEventListener("click",e=>{
     setSelection(info ? selectionForPick(info, prior, selection?.incidentId) : caseSelection({incident_id:ref}));
     void resolveSelection(selection); return;
   }
+  if (b.dataset.resetStory || b.dataset.chatStory) selectLiveStory(b.dataset.resetStory || b.dataset.chatStory);
   if (S.live && b.id==="playAllStories") playAllStories(selectStory);
 });
 $("retry").addEventListener("click", () => location.reload());
@@ -139,11 +142,13 @@ function checkLive(){
   return Promise.race([fetch("/health",{cache:"no-store"}).then(r=>r.ok?r.json():null).catch(()=>null),t]).then(h=>!!(h&&h.playback));
 }
 boot.step(.6,"Connecting to the platform");
+const storyRun=await currentStory();
 S.live=await checkLive();
 if (S.live) {
   clock.start(); setInterval(tick, 300);
   setInterval(() => resolveSelection(selection), 5000);
 }
+if(storyRun){S.tab="agents";enableStoryChat(storyRun);$("storyNotice").hidden=true;$("storyButton").textContent=RUN_TITLES[storyRun.story]+" ▾";$("storyButton").title=RUN_TITLES[storyRun.story]}
 document.body.classList.toggle("live",S.live);
 boot.step(.9,S.live?"Waking the agents":"The agents are offline");
 render();

@@ -20,6 +20,7 @@
 import { execFile, spawn } from 'node:child_process';
 import { createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import http from 'node:http';
+import {createConnection} from 'node:net';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -91,7 +92,7 @@ export function demoServer(control) {
 
 /* ---------------- the real processes ---------------- */
 
-function liveOps(env) {
+export function liveOps(env) {
   const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
   const at = (p) => resolve(root, p);
   const need = (k) => { if (!env[k]) throw new Error(`Set ${k}.`); return at(env[k]); };
@@ -104,9 +105,17 @@ function liveOps(env) {
   mkdirSync(cfg.logs, { recursive: true });
   const children = {};
 
-  function start(key, command, args, extraEnv, ready) {
+  function listening(key) {
+    return new Promise(resolve => {
+      const socket = createConnection({host:'127.0.0.1', port:key === 'platform' ? cfg.platformPort : cfg.appPort});
+      socket.once('connect', () => { socket.destroy(); resolve(true); });
+      socket.once('error', () => resolve(false));
+    });
+  }
+  async function start(key, command, args, extraEnv, ready) {
+    if (await listening(key)) throw new Error(`The ${key} port is already in use.`);
     const log = createWriteStream(join(cfg.logs, `${key}.log`), { flags: 'a' });
-    const child = spawn(command, args, { cwd: root, env: { ...process.env, ...extraEnv }, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(command, args, { cwd: root, env: { ...process.env, ...env, ...extraEnv }, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
     child.stdout.pipe(log); child.stderr.pipe(log);
     children[key] = child;
     child.on('exit', () => { if (children[key] === child) delete children[key]; });
@@ -118,7 +127,11 @@ function liveOps(env) {
     const gone = new Promise((r) => child.once('exit', r));
     try { process.kill(-child.pid, 'SIGTERM'); } catch { /* already gone */ }
     const timer = setTimeout(() => { try { process.kill(-child.pid, 'SIGKILL'); } catch { /* gone */ } }, 20_000);
-    await gone; clearTimeout(timer);
+    try {
+      await gone;
+      // npm/uv may exit before the server they launched finishes graceful shutdown.
+      await waitFor(async () => !(await listening(key)), 25_000, () => false);
+    } finally { clearTimeout(timer); }
   }
   const restore = async (name) => {
     try {
