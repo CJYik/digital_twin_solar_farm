@@ -98,7 +98,9 @@ test('Helio keeps the selected anomaly through Dashboard, Overview, and agent re
     await page.getByRole('button', {name:'Story 1', exact:true}).locator('text').first().click();
     await page.getByRole('button', {name:/Play the story/}).click();
     await page.locator('#stCaption').waitFor();
+    await overview.locator('#brand').waitFor({state:'hidden'});
     await tab('Overview');
+    await overview.locator('#brand').waitFor({state:'visible'});
     await overview.locator('#card.open #cName').filter({hasText:targets[0]}).waitFor({state:'attached'});
     await overview.locator('body').evaluate(() => window.__vsf.openInfo({kind:'string',id:'INV-09.PV09'}));
     await tab('Dashboard');
@@ -165,4 +167,32 @@ test('the Live 3D plant is the realistic farm in dashboard mode, with chips, and
   await assertLabelsClear(farm, '.chip:visible');
   assert.deepEqual(errors, []);
   await page.close();
+});
+
+test('a completed inspection opens with a moving virtual RGB pass and a thermal still', async () => {
+  const page = await browser.newPage({viewport:{width:1280,height:800}});
+  const started = '2026-12-05T11:00:00+08:00';
+  const incident = {incident_id:'INC-1', created_at:started, status:'in_progress', title:'Hotspot', targets:['INV-12.PV03']};
+  const task = {task_id:'T-1', asset_id:'D-01', type:'drone_inspection', started_at:started,
+    completed_at:'2026-12-05T11:06:00+08:00', status:'completed', targets:incident.targets, result:{finding:'hotspot',hotspots:1}};
+  const reply = (route,data) => route.fulfill({json:{ok:true,data}});
+  try {
+    await page.route('**/health', route => route.fulfill({json:{ok:true,playback:{time:'2026-12-05T11:20:00+08:00',paused:true,speed:1}}}));
+    await page.route('**/api/v1/incidents?**', route => reply(route,{items:[incident]}));
+    await page.route('**/api/v1/incidents/INC-1', route => reply(route,{...incident,linked:{tasks:['T-1']}}));
+    await page.route('**/api/v1/tasks/T-1', route => reply(route,task));
+    await page.goto(base + '/dashboard.html', {waitUntil:'domcontentloaded'});
+    await page.locator('#vPlayback').getByText('Virtual flight replay', {exact:true}).waitFor({timeout:90000});
+    await page.waitForFunction(() => {
+      const img = document.querySelector('#vimg');
+      if (!img.naturalWidth || img.hidden) return false;
+      const frames = window.seenDroneFrames ??= new Set();
+      frames.add(img.src);
+      return frames.size >= 3;
+    });
+    await page.locator('#vIr').click();
+    await page.locator('#vPlayback').waitFor({state:'hidden'});
+    assert.equal(await page.locator('#vimg').isVisible(),true);
+    assert.match(await page.locator('#vFind').textContent(),/hotspot/);
+  } finally { await page.close(); }
 });

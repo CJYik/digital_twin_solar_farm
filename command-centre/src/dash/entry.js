@@ -668,10 +668,11 @@ function droneFrame(d) {
 const droneBc = typeof BroadcastChannel === 'function' ? new BroadcastChannel('vsf-drone') : null;
 if (droneBc) droneBc.onmessage = (e) => { if (e.data && e.data.type === 'vsf:drone-frame') droneFrame(e.data); };
 function askShot(t) { // ask any farm of this origin for the flight's frames (or to photograph a finished one now)
-  const at = shotAsked.get(t.task_id) || 0;
+  const requestKey = t.task_id + ':' + vMode;
+  const at = shotAsked.get(requestKey) || 0;
   if (Date.now() - at < 4000) return;
-  shotAsked.set(t.task_id, Date.now());
-  const msg = { type: 'vsf:drone-shoot', task: { task_id: t.task_id, asset_id: t.asset_id, targets: t.targets, status: t.status, result: t.result } };
+  shotAsked.set(requestKey, Date.now());
+  const msg = { type: 'vsf:drone-shoot', wantClip: vMode === 'rgb', task: { task_id: t.task_id, asset_id: t.asset_id, targets: t.targets, status: t.status, result: t.result } };
   if (droneBc) droneBc.postMessage(msg);
   if (map3d) try { map3d.frame.contentWindow.postMessage(msg, location.origin); } catch (e) { /* map not loaded */ }
 }
@@ -703,24 +704,37 @@ function visibleDroneTasks() {
     })
     .sort((a, b) => String(b.started_at || b.created_at || '').localeCompare(String(a.started_at || a.created_at || '')));
 }
-let clipT = null;
+let clipT = null, playingClip = null;
 async function drawDrone() {
-  clearInterval(clipT); clipT = null;
   const t = visibleDroneTasks().find(t => t.task_id === vTask);
   const cv = $('vcv'), vid = $('vvid'), img = $('vimg');
-  vid.pause(); vid.hidden = img.hidden = true; cv.hidden = false;
-  if (!t) { $('vMeta').textContent = 'no flight yet'; $('vFind').textContent = ''; paintCanvas(null); return; }
+  $('vPlayback').hidden = true;
+  if (!t) {
+    clearInterval(clipT); playingClip = null;
+    vid.pause(); vid.hidden = img.hidden = true; cv.hidden = false;
+    $('vMeta').textContent = 'no flight yet'; $('vFind').textContent = ''; paintCanvas(null); return;
+  }
   const r = typeof t.result === 'string' ? JSON.parse(t.result) : t.result || {};
   $('vMeta').textContent = `${t.task_id} · ${t.asset_id || ''} · ${tsHHMM(t.started_at)}${t.completed_at ? '–' + tsHHMM(t.completed_at) : ''}`;
   $('vFind').textContent = t.status !== 'completed' ? 'In the air…' : `Finding: ${String(r.finding || '—').replace('_', ' ')}${r.coverage != null ? ` · ${Math.round(r.coverage * 100)}% coverage` : ''}${hotspotCount(r) ? ` · ${hotspotCount(r)} hotspot(s)` : ''}`;
   const media = (r.media || []).find((m) => m.url && (vMode === 'ir' ? /ir|therm/i.test(m.kind || m.media_id || '') || m.type === 'image' : true));
-  vid.hidden = img.hidden = true; cv.hidden = false;
   const fr = !media && droneFrames.get(t.task_id);
-  if (fr && fr.clip && vMode !== 'ir') { // the 5-second drone pass, looped
+  const clip = vMode === 'rgb' && fr?.clip;
+  if (playingClip && playingClip !== clip) { clearInterval(clipT); playingClip = null; }
+  if (media?.type !== 'video') { vid.pause(); vid.hidden = true; }
+  if (!media && vMode === 'rgb' && t.status === 'completed') {
+    $('vPlayback').textContent = clip ? 'Virtual flight replay' : 'Preparing virtual flight…';
+    $('vPlayback').hidden = false;
+    if (!clip) askShot(t);
+  }
+  if (clip) {
     img.hidden = false; cv.hidden = true;
-    let f = 0; const step = () => { const i = fr.clip[f++ % fr.clip.length]; if (i.complete) img.src = i.src; };
-    step(); clipT = setInterval(step, 1000 / fr.fps);
-    if (t.status === 'completed' && !fr.final) askShot(t);
+    if (playingClip !== clip) {
+      let f = 0;
+      const step = () => { const i = clip[f++ % clip.length]; if (i.complete && i.naturalWidth) img.src = i.src; };
+      playingClip = clip;
+      step(); clipT = setInterval(step, 1000 / fr.fps);
+    }
     return;
   }
   if (fr && (fr.rgb || fr.ir)) {
@@ -731,9 +745,10 @@ async function drawDrone() {
   }
   if (!media && (t.status === 'completed' || t.status === 'in_progress')) askShot(t); // in flight: the map flies and films it
   if (media) {
-    if (media.type === 'video') { vid.src = media.url; vid.hidden = false; cv.hidden = true; vid.play().catch(() => {}); return; }
+    if (media.type === 'video') { img.hidden = true; if (vid.getAttribute('src') !== media.url) vid.src = media.url; vid.hidden = false; cv.hidden = true; vid.play().catch(() => {}); return; }
     img.src = media.url; img.hidden = false; cv.hidden = true; return;
   }
+  img.hidden = true; cv.hidden = false;
   // no media attached: draw the inspected strings from live data
   const targets = (t.targets || []).map(normId);
   const str = targets.map(parseStr).filter(Boolean);

@@ -604,14 +604,16 @@ body.story #dscan{top:72px;bottom:auto;width:min(320px,calc(100% - 32px))}
   }
   // a 5-second pass along the target strings: FPS × VIDEO_S frames from a camera flying over them.
   // Kept as frames (not a recorded video) so it plays the same on any machine.
-  function film(ids) {
-    const my = job, N = FPS * VIDEO_S, box = stringsBox(ids);
+  let replayCapture = null;
+  function film(ids, my = job) {
+    const replay = my !== job;
+    const N = FPS * VIDEO_S, box = stringsBox(ids);
     if (box.isEmpty()) return false;
     my.frames = [];
     const c = box.getCenter(new V3()), x0 = box.max.x + 5, x1 = box.min.x - 5;
     let last = -1e9;
     const tick = (now) => {
-      if (job !== my) return;
+      if (my !== (replay ? replayCapture : job)) return;
       if (now - last >= 1000 / FPS) {
         last = now;
         const k = my.frames.length / (N - 1), x = x0 + (x1 - x0) * k;
@@ -619,8 +621,8 @@ body.story #dscan{top:72px;bottom:auto;width:min(320px,calc(100% - 32px))}
         if (grab(vg)) {
           hud(vg, k, ids, my);
           my.frames.push(vc.toDataURL('image/jpeg', 0.72));
-          if (!el.classList.contains('done')) { g.drawImage(vc, 0, 0); q('.h2').textContent = `00:0${Math.min(VIDEO_S, Math.floor(k * VIDEO_S))}`; }
-          if (my.frames.length % 20 === 1) { // shutter flash + a preview for the dashboard card
+          if (!replay && !el.classList.contains('done')) { g.drawImage(vc, 0, 0); q('.h2').textContent = `00:0${Math.min(VIDEO_S, Math.floor(k * VIDEO_S))}`; }
+          if (!replay && my.frames.length % 20 === 1) { // shutter flash + a preview for the dashboard card
             my.n += 1;
             const f = q('.flash'); f.classList.remove('go'); void f.offsetWidth; f.classList.add('go');
             toDash({ task_id: my.id, n: my.n, rgb: my.frames[my.frames.length - 1] });
@@ -630,10 +632,11 @@ body.story #dscan{top:72px;bottom:auto;width:min(320px,calc(100% - 32px))}
       if (my.frames.length < N) { requestAnimationFrame(tick); return; }
       my.clip = my.frames;
       toDash({ task_id: my.id, clip: my.clip, fps: FPS });
-      if (el.classList.contains('done')) playVideo();
+      if (replay) replayCapture = null;
+      else if (el.classList.contains('done')) playVideo();
     };
     requestAnimationFrame(tick);
-    show();
+    if (!replay) show();
     return true;
   }
   function show() { clearTimeout(hideT); el.classList.add('on'); }
@@ -704,11 +707,20 @@ body.story #dscan{top:72px;bottom:auto;width:min(320px,calc(100% - 32px))}
     show();
     hideT = setTimeout(() => { if (my === gen) hide(); }, HOLD_MS);
   }
-  function stop() { gen += 1; clearTimeout(hideT); hide(); }
+  function stop() { gen += 1; replayCapture = null; clearTimeout(hideT); hide(); }
   function asked(m, own) { // a dashboard asks for a flight's frames
     if (!m || m.type !== 'vsf:drone-shoot' || !m.task || !m.task.task_id) return;
     const have = sent.get(m.task.task_id);
-    if (have && (have.clip || m.task.status !== 'completed')) { const msg = { ...have }; if (own && DASH) parent.postMessage(msg, location.origin); if (!own && bc) bc.postMessage(msg); if (have.final || m.task.status !== 'completed') return; }
+    if (own && m.wantClip && m.task.status === 'completed' && !have?.clip && replayCapture?.id !== m.task.task_id) {
+      const ids = (m.task.targets || []).map(normId);
+      replayCapture = { id: m.task.task_id, asset: m.task.asset_id };
+      if (!film(ids, replayCapture)) replayCapture = null;
+    }
+    if (have) {
+      if (own && DASH) parent.postMessage(have, location.origin);
+      if (!own && bc) bc.postMessage(have);
+      if (have.final || m.task.status !== 'completed') return;
+    }
     if (job && job.id === m.task.task_id) { if (m.task.status !== 'completed' || el.classList.contains('done')) return; } // already filming it
     if (m.task.status === 'in_progress') { if (own && DR.phase === 'docked' && Array.isArray(m.task.targets)) droneMission(m.task); return; }
     if (m.task.status === 'completed' && (own || !have)) result(m.task);

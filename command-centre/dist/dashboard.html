@@ -491,6 +491,8 @@ body{overflow:auto}
 .kvl b{display:block;font:600 13px "JetBrains Mono",monospace;color:var(--ink)}
 #offline{position:fixed;left:50%;top:14px;transform:translateX(-50%);z-index:50;padding:10px 16px;border-radius:12px;background:rgba(90,20,20,.9);border:1px solid #ff5d5d;font-size:13px}
 .empty{color:var(--mute);font-size:12.5px;margin:8px 0}
+#vPlayback{position:absolute;left:8px;bottom:8px;padding:3px 7px;border-radius:5px;background:#111c;color:#fff;font-size:12px;pointer-events:none}
+.vwrap [hidden]{display:none}
 .vwrap video,.vwrap img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 .chartcard .seg button{max-width:120px;overflow:hidden;text-overflow:ellipsis}
 .wall{align-items:start}
@@ -613,9 +615,9 @@ body{overflow:auto}
    </div>
    <div class="card vid">
     <h2 id="droneHeading">Drone &amp; thermal<span class="r mono" id="vMeta">no flight yet</span></h2>
-    <div class="vwrap" id="vwrap"><canvas id="vcv" aria-label="Drone inspection view"></canvas><video id="vvid" playsinline muted loop hidden></video><img id="vimg" alt="" hidden></div>
+    <div class="vwrap" id="vwrap"><canvas id="vcv" aria-label="Drone inspection view"></canvas><video id="vvid" playsinline muted loop hidden></video><img id="vimg" alt="Selected drone inspection" hidden><span id="vPlayback" hidden></span></div>
     <div class="vctl">
-     <button type="button" id="vRgb" aria-pressed="true">RGB</button><button type="button" id="vIr" aria-pressed="false">Thermal</button>
+     <button type="button" id="vRgb" aria-pressed="true">RGB footage</button><button type="button" id="vIr" aria-pressed="false">Thermal</button>
      <span class="t" id="vFind"></span>
     </div>
     <div class="clips" id="clips"></div>
