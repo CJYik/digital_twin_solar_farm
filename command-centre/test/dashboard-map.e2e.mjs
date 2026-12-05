@@ -35,6 +35,16 @@ before(async () => {
 });
 after(async () => { await browser?.close(); gateway?.closeAllConnections?.(); gateway?.close(); platform?.closeAllConnections?.(); platform?.close(); });
 
+async function assertLabelsClear(frame, selector) {
+  const overlapping = await frame.locator(selector).evaluateAll(labels => {
+    const tags = [...document.querySelectorAll('.tag')].filter(tag => getComputedStyle(tag).visibility === 'visible');
+    const boxes = [...tags, ...labels].map(el => el.getBoundingClientRect());
+    return boxes.some((a,i) => i >= tags.length && boxes.slice(0,i).some(b =>
+      a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top));
+  });
+  assert.equal(overlapping, false, 'equipment labels must leave the agents and one another clear');
+}
+
 test('Helio keeps the selected anomaly through Dashboard, Overview, and agent reply links', async () => {
   const page = await browser.newPage({viewport:{width:1440,height:900}});
   const targets = [7,8,9,10,11,12].map(n => 'INV-09.PV' + String(n).padStart(2,'0'));
@@ -48,6 +58,9 @@ test('Helio keeps the selected anomaly through Dashboard, Overview, and agent re
     page.setDefaultTimeout(60000);
     await page.route('**/health', r => r.fulfill({json:{ok:true, playback:{time,paused:true,speed:1}}}));
     await page.route('**/api/v1/incidents?*', r => r.fulfill({json:{ok:true,data:{items:[incident]}}}));
+    await page.route('**/api/v1/incidents?source=historical', r => r.fulfill({json:{ok:true,data:{items:[
+      incident, {incident_id:'INC-0002', title:'Completed cleaning', status:'resolved', loss_kwh:42, cost:0}
+    ]}}}));
     await page.route('**/api/v1/incidents/INC-0001', r => r.fulfill({json:{ok:true,data:{...incident,timeline:[]}}}));
     await page.route('**/api/v1/analytics/anomalies?*', r => r.fulfill({json:{ok:true,data:{items:[
       {anomaly_id:'ANO-0001',incident_id:incident.incident_id,rule:'Below baseline',targets,detected_at:time}
@@ -63,7 +76,12 @@ test('Helio keeps the selected anomaly through Dashboard, Overview, and agent re
       await page.locator(`body[data-tab="${name.toLowerCase()}"]`).waitFor({state:'attached'});
     };
     const overview = page.frameLocator('#tfarm'), dash = page.frameLocator('#tdash');
+    await overview.locator('.tag .name').filter({hasText:'Platform Engineer'}).waitFor();
+    await overview.locator('.site').filter({hasText:'Battery storage'}).waitFor({state:'attached'});
+    await assertLabelsClear(overview, '.site:not(.crew):visible');
     await tab('Dashboard');
+    await dash.locator('#cases summary').filter({hasText:/INC-0001 · in progress/}).waitFor({state:'attached'});
+    await dash.locator('#cases summary').filter({hasText:/INC-0002 · loss 42 kWh/}).waitFor({state:'attached'});
     await dash.locator('#evl li').filter({hasText:'ANO-0001'}).evaluate(el => el.click(), undefined, {timeout:90000});
     await dash.locator('#iName').filter({hasText:targets[0]}).waitFor({state:'attached'});
     await dash.frameLocator('#mapFrame').locator('#cName').filter({hasText:targets[0]}).waitFor({state:'attached'});
@@ -123,6 +141,10 @@ test('the Live 3D plant is the realistic farm in dashboard mode, with chips, and
     return { dash: d.body.classList.contains('dash'), brand: getComputedStyle(d.querySelector('#brand')).display, ctrl: getComputedStyle(d.querySelector('#ctrl')).display, invChips: d.querySelectorAll('.chip.inv').length };
   });
   assert.deepEqual(inside, { dash: true, brand: 'none', ctrl: 'none', invChips: 12 });
+  const farm = page.frameLocator('#mapFrame');
+  assert.equal(await farm.locator('.chip.inv:visible').count(), 0);
+  await farm.locator('.chip.ess').waitFor();
+  await assertLabelsClear(farm, '.chip:visible');
   // the ESS chip is a button: it opens the dashboard's own details panel
   await page.evaluate(() => document.querySelector('#mapFrame').contentDocument.querySelector('.chip.ess').click());
   await page.waitForFunction(() => document.querySelector('#info').classList.contains('open'), null, { timeout: 30000 });
@@ -130,6 +152,10 @@ test('the Live 3D plant is the realistic farm in dashboard mode, with chips, and
   // the dashboard's "EMI-01 ↗" button selects the weather station on the farm, which reports it back
   await page.evaluate(() => document.querySelector('#emiBtn').click());
   await page.waitForFunction(() => /EMI-01/.test(document.querySelector('#iName').textContent), null, { timeout: 30000 });
+  await page.evaluate(() => document.querySelector('#mapFrame').contentWindow.postMessage(
+    {type:'vsf:map', select:{type:'inverter',b:8}, silent:true}, location.origin));
+  await farm.locator('.chip.inv:visible').first().waitFor();
+  await assertLabelsClear(farm, '.chip:visible');
   assert.deepEqual(errors, []);
   await page.close();
 });

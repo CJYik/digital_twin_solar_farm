@@ -8,21 +8,23 @@ async function state() {
   return response.ok ? response.json() : null;
 }
 export function installStoryPicker() {
-  document.body.insertAdjacentHTML('beforeend', `<div id="storyControl"><button type="button" id="storyButton" aria-expanded="false" aria-controls="storyMenu">Stories ▾</button>
-    <section id="storyMenu" hidden aria-label="Start a story"><h2>Start a story</h2>
+  document.body.insertAdjacentHTML('beforeend', `<dialog id="storyMenu" aria-labelledby="storyHeading"><h2 id="storyHeading">Start a story</h2>
     <p>Choose a story to reset the demo farm. Use Start story investigation when you’re ready.</p>
     ${STORY_ORDER.map((id,i) => `<button type="button" data-reset-story="${id}">Story ${i+1} · ${RUN_TITLES[id]}</button>`).join('')}
-    </section><p id="storyNotice" role="status" hidden></p></div>`);
+    <form method="dialog"><button>Cancel</button></form></dialog><p id="storyNotice" role="status" hidden></p>`);
   const menu = $('storyMenu');
-  const show = open => { menu.hidden = !open; $('storyButton').setAttribute('aria-expanded',String(open)); };
-  $('storyButton').onclick = () => { $('storyNotice').hidden = true; show(menu.hidden); };
-  document.addEventListener('click', e => { if (!e.target.closest('#storyControl')) show(false); });
-  document.addEventListener('keydown', e => { if (e.key === 'Escape' && !menu.hidden) {show(false); $('storyButton').focus();} });
+  return () => {
+    if (resetting) return;
+    $('storyNotice').hidden = true;
+    menu.showModal();
+  };
 }
+let resetting = false;
 export async function selectLiveStory(id) {
-  const notice = $('storyNotice'), button = $('storyButton');
-  if (button.disabled) return;
-  $('storyMenu').hidden = true; button.setAttribute('aria-expanded','false'); button.disabled = true;
+  const notice = $('storyNotice');
+  if (resetting) return;
+  resetting = true;
+  $('storyMenu').close();
   notice.hidden = false;
   try {
     const s = await state();
@@ -33,14 +35,14 @@ export async function selectLiveStory(id) {
     if (!response.ok) throw new Error((await response.json()).error || 'Could not reset the farm.');
     await waitForStory(id, s.run);
     location.reload();
-  } catch (e) { notice.textContent = e.message; button.disabled = false; }
+  } catch (e) { notice.textContent = e.message; resetting = false; }
 }
 async function waitForStory(id, previous) {
   for (;;) {
     const s = await state();
     if (s?.status === 'failed') throw new Error(s.error || 'Story reset failed.');
     if (s?.status === 'running' && s.run !== previous) {
-      if (s.story !== id) throw new Error('Another story was selected. Open Stories to choose again.');
+      if (s.story !== id) throw new Error('Another story was selected. Use the quick menu to choose again.');
       return;
     }
     await pause(750);

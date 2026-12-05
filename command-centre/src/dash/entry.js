@@ -73,7 +73,8 @@ function headerStatus() {
   ic.style.borderColor = inc.length ? 'rgba(240,162,58,.5)' : '';
   ic.querySelector('span').textContent = selected?.incidentId ? [selected.incidentId, selected.status].filter(Boolean).join(' · ') : inc.length ? `Agents: ${inc.length} open incident${inc.length > 1 ? 's' : ''}` : 'Agents: nothing open';
 }
-const openIncidents = () => (store.incidents || []).filter((i) => !['resolved', 'closed'].includes(i.status));
+const isOpenIncident = i => !['resolved', 'closed'].includes(i.status);
+const openIncidents = () => (store.incidents || []).filter(isOpenIncident);
 
 /* ---------------- power gauge ---------------- */
 function drawGauge(v) {
@@ -625,7 +626,8 @@ async function loadCases() { try { cases = items(await api.incidents({ source: '
 function paintCases() {
   $('cases').innerHTML = cases.length ? cases.map((c) => {
     const sim = similarTo(c);
-    return `<li><details><summary><b>${esc(c.title)}${sim.length ? `<span class="sim">like ${esc(sim.join(', '))}</span>` : ''}</b><span>${esc(String(c.opened_at || '').slice(5, 10).replace('-', '/'))} · ${esc(c.incident_id)} · loss ${fmt(c.loss_kwh, 0)} kWh · ${money(c.cost)}</span></summary>
+    const result = c.status && isOpenIncident(c) ? 'in progress' : `loss ${fmt(c.loss_kwh, 0)} kWh · ${money(c.cost)}`;
+    return `<li><details><summary><b>${esc(c.title)}${sim.length ? `<span class="sim">like ${esc(sim.join(', '))}</span>` : ''}</b><span>${esc(String(c.opened_at || '').slice(5, 10).replace('-', '/'))} · ${esc(c.incident_id)} · ${result}</span></summary>
       <p><b>Symptom</b> ${esc(c.symptom || '')}</p><p><b>Cause</b> ${esc(c.root_cause || '')}</p><p><b>Fix</b> ${esc(c.resolution || '')}</p></details></li>`;
   }).join('') : '<li class="empty">No past cases.</li>';
 }
