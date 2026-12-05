@@ -88,3 +88,24 @@ def test_prompt_starts_manager_then_handoff_and_human_decision(tmp_path, monkeyp
     farm.status = "resolved"
     asyncio.run(story.tick())
     assert story.state()["phase"] == "done"
+
+
+def test_specialist_receives_and_answers_the_sending_agents_question(tmp_path):
+    import json
+
+    path = tmp_path / "story.sqlite"
+    initialize(path)
+    story = StoryRun(path, VsfSettings("http://localhost", "plant-a", {}, True), "dust", "run-a")
+    story.initialize()
+    question = "Engineering, which six strings are losing output?"
+    with connect(path) as db, db:
+        data = {"from": "mgr", "to": "pe", "summary": question}
+        db.execute("INSERT INTO vsf_events VALUES (1,'handoff','10:25','INC-0002',?)",
+                   (json.dumps({"data": data}),))
+        enqueue(db, 1, [Wakeup("pe", "INC-0002", "handoff")])
+        db.execute("UPDATE vsf_inbox SET run_id='engineer-turn'")
+        assert story.handoffs(db, "engineer-turn") == [{"seq": 1, "sender": "mgr", "question": question}]
+        assert not story.handoffs(db, "unrelated-turn")
+    story.record_reply("engineer-turn", "pe", "Strings 7–12 are at 80% of baseline.")
+    reply, = story.replies()
+    assert (reply["agent"], reply["to"], reply["after_seq"]) == ("pe", "mgr", 1)

@@ -269,6 +269,14 @@ class RoleRuntime:
                         "procedure. A handoff to inspect authorizes routine inspection. The platform routes paid "
                         "work for approval. Leave human decisions pending. If waiting for time or new readings, "
                         "schedule a recheck. Record the outcome and next owner in the incident timeline.")
+            message += ("\nSpeak directly to teammates in the group chat. When handing off, put one concrete "
+                        "question in the handoff summary and say which observation prompted it. Use plain "
+                        "sentences. In your final reply, address the teammate who asked, answer with verified "
+                        "evidence, and say what action you took or what still needs checking. Only speak for yourself.")
+            with connect(self.db_path) as db:
+                addressed = self.story.handoffs(db, trace.run_id)
+            if addressed:
+                message += "\nIncoming teammate handoffs for this turn:\n" + json.dumps(addressed, ensure_ascii=False)
         if self.story and any(w.reason == "operator.start" for w in wakes):
             message += ("\nThe operator has started this investigation: " + self.story.state()["prompt"]
                         + "\nCoordinate the case now. Use handoff to delegate diagnosis and field investigation to pe "

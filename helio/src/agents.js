@@ -403,9 +403,10 @@ export function showSharedStory(id) {
 }
 
 async function startSharedInvestigation(prompt) {
-  const story = STORIES[sharedStoryId];
+  const story = STORIES[sharedStoryId || storyRun?.story];
   if (!story || S.sending) return;
-  const btn = $('agSharedStory').querySelector('[data-ask-story]');
+  const btn = $('agLog').querySelector('[data-new-investigation]') || $('agSharedStory').querySelector('[data-ask-story]');
+  const label = btn.textContent;
   S.sending = true;
   btn.disabled = true;
   btn.textContent = 'Opening investigation…';
@@ -417,7 +418,7 @@ async function startSharedInvestigation(prompt) {
   } finally {
     S.sending = false;
     btn.disabled = false;
-    btn.textContent = 'Start team investigation';
+    btn.textContent = label;
   }
 }
 
@@ -584,6 +585,12 @@ function postHTML(e) {
       : e.state === 'running' ? '<p class="ag-muted">Working on it…</p>' : `<p class="ag-muted">${esc(e.detail || 'No answer.')}</p>`;
     return `<article class="ag-post" ${attrs}>${head(`answered ${esc(nameOf(e.from))}`)}<div class="ag-body"><p class="ag-q">${esc(nameOf(e.from))} asked: “${friendly(e.brief)}”</p>${ans}</div></article>`;
   }
+  if (e.kind === 'reply' && e.platform && storyRun && !e.chart) {
+    return `<article class="ag-post" ${attrs}>${head(e.to ? 'answers '+esc(nameOf(e.to)) : 'reports to the team')}<div class="ag-body">${rich(displayNames(e.text))}</div></article>`;
+  }
+  if (e.kind === 'handoff' && storyRun) {
+    return `<article class="ag-post" ${attrs}>${head('→ '+esc(nameOf(e.to)))}<div class="ag-body">${rich(displayNames(e.text))}</div></article>`;
+  }
   if (e.kind === 'reply') return activityHTML(e.turn, by) + `<article class="ag-post" ${attrs}>${head('replied')}<div class="ag-body">${plainUpdate(e.text, undefined, e.turn ? null : storyRun?.cards?.[e.text], e.chart)}</div></article>`;
   const kind = FEED_KINDS[e.kind] || e.kind;
   const tag = e.kind === 'handoff' ? `→ ${esc(nameOf(e.to))} · ${esc(String(e.ref || 'handoff').replace(/_/g, ' '))}`
@@ -662,10 +669,19 @@ function renderGroup() {
   const notes = [d.chatError ? `<p class="ag-err">Could not load the group chat: ${esc(d.chatError)}</p>` : '',
     d.feedError ? `<p class="ag-note">${esc(d.feedError)}</p>` : '', d.sendError ? `<p class="ag-err">${esc(d.sendError)}</p>` : ''].join('');
   const log = $('agLog'), atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 80;
-  const feed = standalone ? [] : run ? [...(run.replies || []), ...storyFeed(run.feed || d.feed, run.incident).reverse()].map(item => ({...item, chart:figures.get(item)})) : d.feed;
+  let feed = standalone ? [] : d.feed;
+  if (run) {
+    const events = storyFeed(run.feed || d.feed, run.incident).reverse();
+    feed = [...(run.replies || []), ...events]
+      .filter(item => d.showStoryActivity || item.kind !== 'note' && (item.kind !== 'action' && item.kind !== 'decision' && item.kind !== 'result' || figures.has(item)))
+      .map(item => ({...item, chart:figures.get(item)}))
+      .sort((a,b) => Date.parse(b.time)-Date.parse(a.time) ||
+        (b.after_seq ?? b.seq ?? Infinity) - (a.after_seq ?? a.seq ?? Infinity) ||
+        Number(b.kind === 'reply') - Number(a.kind === 'reply'));
+  }
   const phases = {ready:'Waiting for your request',starting:'Opening the investigation',running:'Investigation in progress',
     approval:'Waiting for your decision',done:'Investigation complete',blocked:'Investigation stopped'};
-  const status = run ? `<div class="ag-intro"><h2>${esc(RUN_TITLES[run.story])}</h2><p>${esc(phases[run.phase])}</p>${starting ? '<button class="ag-start" type="button" data-start-story>Start story investigation</button>' : ''}</div>
+  const status = run ? `<div class="ag-intro"><h2>${esc(RUN_TITLES[run.story])}</h2><p>${esc(phases[run.phase])}</p>${storyBase && ['done','blocked'].includes(run.phase) ? '<button class="ag-start" type="button" data-new-investigation>Start a new investigation</button>' : ''}${!starting ? '<button type="button" data-story-activity aria-pressed="'+Boolean(d.showStoryActivity)+'">'+(d.showStoryActivity?'Hide activity details':'Show activity details')+'</button>' : ''}${starting ? '<button class="ag-start" type="button" data-start-story>Start story investigation</button>' : ''}</div>
     ${run.prompt ? `<div class="ag-you"><p>${esc(run.prompt)}</p></div>` : ''}` : intro;
   const approvals = (run?.approvals || []).map(a => `<article class="ag-card"><b>Your approval is needed</b><p>${friendly(a.summary || a.subject?.kind)} · ${friendly(a.approval_id)}${a.cost != null ? ' · RM'+esc(a.cost) : ''}</p>
     <button type="button" data-story-approval="${esc(a.approval_id)}" data-verdict="approve">Approve</button>
@@ -993,6 +1009,11 @@ export function mountAgents() {
         return;
       }
       if (b.dataset.pickAgent) { showPicker(false); showMobileChat(); void select(b.dataset.pickAgent); return; }
+      if (b.hasAttribute('data-new-investigation')) { void startSharedInvestigation($('agInput').value.trim()); return; }
+      if (b.hasAttribute('data-story-activity')) {
+        const d = S.data.group ||= {};
+        d.showStoryActivity = !d.showStoryActivity; renderGroup(); return;
+      }
       if (b.hasAttribute('data-ask-story')) { void startSharedInvestigation($('agInput').value.trim()); return; }
       if (b.hasAttribute('data-start-story')) { startStoryInvestigation(); return; }
       if (b.dataset.storyApproval && storyRun) {
