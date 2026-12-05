@@ -44,6 +44,9 @@ class StoryRun:
             db.execute("""CREATE TABLE IF NOT EXISTS story_replies (
                        run_id TEXT PRIMARY KEY, role TEXT NOT NULL, time TEXT NOT NULL, text TEXT NOT NULL)""")
 
+            if "after_seq" not in {column[1] for column in db.execute("PRAGMA table_info(story_replies)")}:
+                db.execute("ALTER TABLE story_replies ADD COLUMN after_seq INTEGER")
+
             db.execute("""CREATE TABLE IF NOT EXISTS story_cards (
                        source TEXT PRIMARY KEY, card TEXT NOT NULL)""")
 
@@ -66,13 +69,30 @@ class StoryRun:
 
     def record_reply(self, run_id: str, role: str, text: str):
         with connect(self.path) as db, db:
-            db.execute("""INSERT OR IGNORE INTO story_replies(run_id,role,time,text)
-                       SELECT ?,?,time,? FROM vsf_events ORDER BY seq DESC LIMIT 1""", (run_id, role, text))
+            db.execute("""INSERT OR IGNORE INTO story_replies(run_id,role,time,text,after_seq)
+                       SELECT ?,?,time,?,seq FROM vsf_events ORDER BY seq DESC LIMIT 1""", (run_id, role, text))
+
+    @staticmethod
+    def handoffs(db, run_id):
+        return [dict(row) for row in db.execute("""
+            SELECT e.seq, json_extract(e.payload,'$.data.from') AS sender,
+                   json_extract(e.payload,'$.data.summary') AS question
+            FROM vsf_inbox i JOIN vsf_events e ON e.seq=i.seq AND e.incident_id=i.incident_id
+            WHERE i.run_id=? AND e.type='handoff' AND json_extract(e.payload,'$.data.to')=i.role
+            ORDER BY e.seq
+        """, (run_id,))]
 
     def replies(self):
         with connect(self.path) as db:
-            return [dict(row) for row in db.execute("""SELECT role AS agent,time,text,'reply' AS kind
-                        FROM story_replies ORDER BY rowid DESC LIMIT 50""")]
+            replies = []
+            for row in db.execute("""SELECT run_id,role AS agent,time,text,'reply' AS kind,after_seq
+                                     FROM story_replies ORDER BY rowid DESC LIMIT 50"""):
+                reply = dict(row)
+                addressed = self.handoffs(db, reply.pop("run_id"))
+                if addressed:
+                    reply["to"] = addressed[-1]["sender"]
+                replies.append(reply)
+            return replies
 
     def state(self):
         with connect(self.path) as db:

@@ -307,3 +307,7 @@ body.live[data-tab=agents] #agents{display:grid}
   .ag-chat{--gutter:12px}.ag-log{scrollbar-gutter:auto}
   .ag-thread-tab{max-width:155px}.ag-you{max-width:88%}#agents .ag-form{margin-bottom:64px}
 }
+
+#agSharedStory:not([hidden]){display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:10px 16px;background:#262c28}
+#agSharedStory button{padding:6px 10px;border:1px solid #61695e;border-radius:7px}
+#agSharedStory [data-ask-story]{background:#c6ef7a;color:#182117}

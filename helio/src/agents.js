@@ -7,10 +7,10 @@ import {userMessage} from '../../command-centre/src/shared/uiText.js';
 import {reportMarkup} from './report.js';
 import {clay} from './avatar.js';
 import {KEY, mentionsFor, timeline, workItems} from './group.js';
-import {RUN_TITLES} from './story-control.js';
+import {RUN_TITLES, launchInvestigation, storyBase} from './story-control.js';
 import {displayNames, updateParts} from './plain-language.js';
 import {selectionLabel} from '../../command-centre/src/shared/mapLink.js';
-import {storyFeed} from './story.js';
+import {STORIES, storyFeed} from './story.js';
 import {storyCardBody} from './story-evidence.js';
 import {storyEvidenceReader} from './live-story-evidence.js';
 
@@ -165,7 +165,7 @@ export function rich(text) {
 }
 
 async function json(url, options) {
-  const res = await fetch(url, {cache: 'no-store', headers: {Accept: 'application/json', ...(options?.body ? {'Content-Type': 'application/json'} : {})}, ...options});
+  const res = await fetch(storyBase+url, {cache: 'no-store', headers: {Accept: 'application/json', ...(options?.body ? {'Content-Type': 'application/json'} : {})}, ...options});
   let body = null;
   try { body = await res.json(); } catch { /* empty */ }
   if (!res.ok) {
@@ -391,6 +391,37 @@ async function loadFeed() {
 
 function msgId() { return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join(''); }
 
+let sharedStoryId;
+export function showSharedStory(id) {
+  sharedStoryId = id;
+  const panel = $('agSharedStory');
+  panel.hidden = false;
+  panel.querySelector('strong').textContent = RUN_TITLES[id];
+  panel.querySelector('[data-recorded-story]').dataset.recordedStory = id;
+  if (S.who !== 'group') void select('group');
+  showMobileChat();
+}
+
+async function startSharedInvestigation(prompt) {
+  const story = STORIES[sharedStoryId || storyRun?.story];
+  if (!story || S.sending) return;
+  const btn = $('agLog').querySelector('[data-new-investigation]') || $('agSharedStory').querySelector('[data-ask-story]');
+  const label = btn.textContent;
+  S.sending = true;
+  btn.disabled = true;
+  btn.textContent = 'Opening investigation…';
+  try {
+    await launchInvestigation(story.id, prompt || `Investigate ${RUN_TITLES[story.id]} on ${story.where}. Delegate diagnosis and coordinate the required field work.`, Boolean(prompt));
+  } catch (error) {
+    (S.data.group ||= {}).sendError = userMessage(error, 'Could not open the investigation.');
+    renderGroup();
+  } finally {
+    S.sending = false;
+    btn.disabled = false;
+    btn.textContent = label;
+  }
+}
+
 async function startStoryInvestigation() {
   if (storyRun?.phase !== 'ready' || S.sending) return;
   const d = S.data.group ||= {};
@@ -401,6 +432,16 @@ async function startStoryInvestigation() {
     $('agInput').value = '';
   } catch (err) { d.sendError = userMessage(err, 'The investigation could not be started. Please try again.'); }
   finally { sendingStoryStart = false; S.sending = false; renderChat(); }
+}
+
+function submitComposer() {
+  const text = $('agInput').value.trim();
+  if (!text) return;
+  if (S.who === 'group' && S.replyTo === 'mgr') {
+    if (sharedStoryId && !storyRun) return startSharedInvestigation(text);
+    if (storyBase && storyRun?.phase === 'ready') return startStoryInvestigation();
+  }
+  return send(text);
 }
 
 async function send(text) {
@@ -544,6 +585,12 @@ function postHTML(e) {
       : e.state === 'running' ? '<p class="ag-muted">Working on it…</p>' : `<p class="ag-muted">${esc(e.detail || 'No answer.')}</p>`;
     return `<article class="ag-post" ${attrs}>${head(`answered ${esc(nameOf(e.from))}`)}<div class="ag-body"><p class="ag-q">${esc(nameOf(e.from))} asked: “${friendly(e.brief)}”</p>${ans}</div></article>`;
   }
+  if (e.kind === 'reply' && e.platform && storyRun && !e.chart) {
+    return `<article class="ag-post" ${attrs}>${head(e.to ? 'answers '+esc(nameOf(e.to)) : 'reports to the team')}<div class="ag-body">${rich(displayNames(e.text))}</div></article>`;
+  }
+  if (e.kind === 'handoff' && storyRun) {
+    return `<article class="ag-post" ${attrs}>${head('→ '+esc(nameOf(e.to)))}<div class="ag-body">${rich(displayNames(e.text))}</div></article>`;
+  }
   if (e.kind === 'reply') return activityHTML(e.turn, by) + `<article class="ag-post" ${attrs}>${head('replied')}<div class="ag-body">${plainUpdate(e.text, undefined, e.turn ? null : storyRun?.cards?.[e.text], e.chart)}</div></article>`;
   const kind = FEED_KINDS[e.kind] || e.kind;
   const tag = e.kind === 'handoff' ? `→ ${esc(nameOf(e.to))} · ${esc(String(e.ref || 'handoff').replace(/_/g, ' '))}`
@@ -553,7 +600,7 @@ function postHTML(e) {
 }
 function liveActivity() {
   const groupChat = S.who === 'group';
-  const run = groupChat && !activeThread('group') && storyRun;
+  const run = groupChat && (storyBase || !activeThread('group')) && storyRun;
   if (run && storyDisconnected) return {title:'Reconnecting to live updates', icon:'plug'};
 
   const turns = S.data[S.who]?.turns || [];
@@ -613,7 +660,7 @@ function renderActivity() {
 function renderGroup() {
   renderThreadControls();
   renderActivity();
-  const standalone = !!activeThread('group');
+  const standalone = !!activeThread('group') && !storyBase;
   const run = standalone ? null : storyRun;
   const d = S.data.group || {};
   const starting = run?.phase === 'ready';
@@ -622,10 +669,19 @@ function renderGroup() {
   const notes = [d.chatError ? `<p class="ag-err">Could not load the group chat: ${esc(d.chatError)}</p>` : '',
     d.feedError ? `<p class="ag-note">${esc(d.feedError)}</p>` : '', d.sendError ? `<p class="ag-err">${esc(d.sendError)}</p>` : ''].join('');
   const log = $('agLog'), atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 80;
-  const feed = standalone ? [] : run ? [...(run.replies || []), ...storyFeed(run.feed || d.feed, run.incident).reverse()].map(item => ({...item, chart:figures.get(item)})) : d.feed;
+  let feed = standalone ? [] : d.feed;
+  if (run) {
+    const events = storyFeed(run.feed || d.feed, run.incident).reverse();
+    feed = [...(run.replies || []), ...events]
+      .filter(item => d.showStoryActivity || item.kind !== 'note' && (item.kind !== 'action' && item.kind !== 'decision' && item.kind !== 'result' || figures.has(item)))
+      .map(item => ({...item, chart:figures.get(item)}))
+      .sort((a,b) => Date.parse(b.time)-Date.parse(a.time) ||
+        (b.after_seq ?? b.seq ?? Infinity) - (a.after_seq ?? a.seq ?? Infinity) ||
+        Number(b.kind === 'reply') - Number(a.kind === 'reply'));
+  }
   const phases = {ready:'Waiting for your request',starting:'Opening the investigation',running:'Investigation in progress',
     approval:'Waiting for your decision',done:'Investigation complete',blocked:'Investigation stopped'};
-  const status = run ? `<div class="ag-intro"><h2>${esc(RUN_TITLES[run.story])}</h2><p>${esc(phases[run.phase])}</p>${starting ? '<button class="ag-start" type="button" data-start-story>Start story investigation</button>' : ''}</div>
+  const status = run ? `<div class="ag-intro"><h2>${esc(RUN_TITLES[run.story])}</h2><p>${esc(phases[run.phase])}</p>${storyBase && ['done','blocked'].includes(run.phase) ? '<button class="ag-start" type="button" data-new-investigation>Start a new investigation</button>' : ''}${!starting ? '<button type="button" data-story-activity aria-pressed="'+Boolean(d.showStoryActivity)+'">'+(d.showStoryActivity?'Hide activity details':'Show activity details')+'</button>' : ''}${starting ? '<button class="ag-start" type="button" data-start-story>Start story investigation</button>' : ''}</div>
     ${run.prompt ? `<div class="ag-you"><p>${esc(run.prompt)}</p></div>` : ''}` : intro;
   const approvals = (run?.approvals || []).map(a => `<article class="ag-card"><b>Your approval is needed</b><p>${friendly(a.summary || a.subject?.kind)} · ${friendly(a.approval_id)}${a.cost != null ? ' · RM'+esc(a.cost) : ''}</p>
     <button type="button" data-story-approval="${esc(a.approval_id)}" data-verdict="approve">Approve</button>
@@ -635,7 +691,8 @@ function renderGroup() {
   if (atEnd || S.sending) log.scrollTop = log.scrollHeight;
   const asks = GROUP.asks;
   $('agAsks').innerHTML = asks.map((q) => `<button type="button" data-ask="${esc(q)}">${esc(q)}</button>`).join('');
-  $('agInput').placeholder = 'Message the team…';
+  $('agInput').placeholder = sharedStoryId && !run && S.replyTo === 'mgr'
+    ? 'Describe what the team should investigate…' : 'Message the team…';
   $('agSend').disabled = S.sending;
   renderReplies();
 
@@ -650,6 +707,7 @@ function renderReplies() {
     <small>${S.replyTo === 'all' ? 'Each agent replies here.' : S.replyTo === 'mgr' ? 'The default when you name nobody.' : 'It may consult a teammate.'}</small>`;
 }
 function renderChat() {
+  $('agSharedStory').hidden = !sharedStoryId || S.who !== 'group';
   if (S.who === 'group') return renderGroup();
   renderThreadControls();
   renderActivity();
@@ -915,6 +973,7 @@ export function mountAgents() {
               <button type="button" id="agNewThread">New thread</button><div id="agMatches"></div></section></div>
           <button id="agPanels" title="Agents, stories and settings" aria-controls="agRail agSide" aria-expanded="false">${icon('panels')}<span></span></button>
           <span id="agHead" class="ag-sr"></span></header>
+        <div id="agSharedStory" hidden><strong></strong><button type="button" data-ask-story>Start team investigation</button><button type="button" data-recorded-story>View recorded story</button></div>
         <small id="agCaseContext" class="ag-note"></small>
         <div id="agLog" class="ag-log" aria-live="polite"></div>
         <div id="agActivity" class="ag-activity" role="status" aria-live="polite" aria-atomic="true" hidden></div>
@@ -950,6 +1009,12 @@ export function mountAgents() {
         return;
       }
       if (b.dataset.pickAgent) { showPicker(false); showMobileChat(); void select(b.dataset.pickAgent); return; }
+      if (b.hasAttribute('data-new-investigation')) { void startSharedInvestigation($('agInput').value.trim()); return; }
+      if (b.hasAttribute('data-story-activity')) {
+        const d = S.data.group ||= {};
+        d.showStoryActivity = !d.showStoryActivity; renderGroup(); return;
+      }
+      if (b.hasAttribute('data-ask-story')) { void startSharedInvestigation($('agInput').value.trim()); return; }
       if (b.hasAttribute('data-start-story')) { startStoryInvestigation(); return; }
       if (b.dataset.storyApproval && storyRun) {
         b.disabled = true;
@@ -1075,8 +1140,8 @@ export function mountAgents() {
         showPicker(false); $('agPickerToggle').focus(); e.stopPropagation();
       }
     });
-    $('agForm').addEventListener('submit', (e) => { e.preventDefault(); send($('agInput').value); });
-    $('agInput').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send($('agInput').value); } });
+    $('agForm').addEventListener('submit', (e) => { e.preventDefault(); submitComposer(); });
+    $('agInput').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submitComposer(); } });
     renderAll(); setAgentContext(activeCase, farmTime);
     Promise.all(AGENTS.map((a) => Promise.all([loadChat(a.key), loadRuns(a.key)]))).then(renderList);
     select(S.who);

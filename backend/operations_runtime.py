@@ -45,6 +45,13 @@ CHAT_PLATFORM_RULES = "\n".join(
 
 
 class ChatTrace(PlatformTrace):
+    def tools_available(self, *, can_finish):
+        available = super().tools_available(can_finish=can_finish)
+        # The manager and each consulted specialist need a final turn to report their reads.
+        if self.requests and len(self.requests) + 1 >= self.limits.root_turns:
+            return False
+        return available
+
     def require_active(self, db):
         return require_active(db, self.scope)
 

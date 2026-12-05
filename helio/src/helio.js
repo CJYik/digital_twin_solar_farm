@@ -1,17 +1,20 @@
 import CSS from './helio.css';
 import {mountRadialMenu,menuItems} from './radial-menu.js';
-import {api,items} from '../../command-centre/src/shared/api.js';
+import {api,items,CFG} from '../../command-centre/src/shared/api.js';
 import {clock} from '../../command-centre/src/shared/clock.js';
 import {agentKey} from '../../command-centre/src/shared/store.js';
 import {equipmentInfo,equipmentId,caseSelection,selectionForPick,selectionLabel} from '../../command-centre/src/shared/mapLink.js';
-import {installStoryPicker,selectLiveStory,currentStory,RUN_TITLES} from './story-control.js';
+import {installStoryPicker,selectLiveStory,currentStory,RUN_TITLES,storyBase} from './story-control.js';
 import {STORIES,STORY_ORDER} from './story.js';
 
 const $=id=>document.getElementById(id);
+if (storyBase) CFG.apiBase = storyBase + "/api/v1";
 const boot=window.__boot||{step(){},done(){}};
 const requestedView = new URLSearchParams(location.search).get('view');
 const initialView = ['agents','dashboard','overview'].includes(requestedView) ? requestedView : null;
 const S={tab:initialView || 'overview',story:STORY_ORDER[0],live:false};
+const caseParam = new URLSearchParams(location.search).get('caseStory');
+let sharedStory = STORY_ORDER.includes(caseParam) ? caseParam : null;
 let storyRequest;
 function readStory() {return storyRequest ??= currentStory();}
 
@@ -67,7 +70,9 @@ async function render(){
       agents.setAgentContext(selection,clock.nowMs());
       agents.mountAgents();
       const button=$("storyButton");
-      button.textContent=run ? RUN_TITLES[run.story]+" ▾" : "Choose a story";
+      const chosen = run?.story || sharedStory;
+      button.textContent=chosen ? RUN_TITLES[chosen]+" ▾" : "Choose a story";
+      if (!run && sharedStory) agents.showSharedStory(sharedStory);
       button.onclick=openStoryPicker;
     }
   } catch {
@@ -148,7 +153,16 @@ document.addEventListener("click",e=>{
     setSelection(info ? selectionForPick(info, prior, selection?.incidentId) : caseSelection({incident_id:ref}));
     void resolveSelection(selection); return;
   }
-  if (b.dataset.resetStory || b.dataset.chatStory) selectLiveStory(b.dataset.resetStory || b.dataset.chatStory);
+  if (b.dataset.resetStory || b.dataset.chatStory) selectLiveStory(b.dataset.resetStory || b.dataset.chatStory, async id => {
+    sharedStory = id;
+    const url = new URL(location.href);
+    url.searchParams.set('view','agents');
+    url.searchParams.set('caseStory',id);
+    history.replaceState(null,'',url);
+    S.tab = 'agents';
+    await render();
+  });
+  if (b.dataset.recordedStory) selectStory(b.dataset.recordedStory);
   if (S.live && b.id==="playAllStories") stories?.playAllStories(selectStory);
 });
 $('retryView').onclick = () => location.reload();
