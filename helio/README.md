@@ -1,12 +1,12 @@
 # Helio · Solar farm operations
 
-The gateway serves Helio at `/` and `/helio.html`. Overview opens the live 3D farm. Dashboard opens on plant readings and charts. Select an event to inspect the affected equipment, or choose **Farm overview** to see it in 3D. A saved interactive story opens in chat. Direct links support `?view=agents`, `?view=dashboard` and `?view=overview`.
+The gateway serves Helio at `/` and `/helio.html`. Overview opens the live 3D farm. Dashboard opens with the interactive 3D farm, plant readings and charts. Select an event to inspect the affected equipment, or choose **Farm overview** to see it in 3D. A saved interactive story opens in chat. Direct links support `?view=agents`, `?view=dashboard` and `?view=overview`.
 
 ## Build and verification
 
 From the repository root, run `npm --prefix command-centre run helio` followed by `npm --prefix command-centre run build`. Deploy the resulting `command-centre/dist/` directory together. The HTML file loads the shell, which imports the selected view on demand.
 
-`npm run test:apps` checks cold loads through the gateway using Chromium at 1366 × 768 with 4× CPU throttling, 10 Mbps download and 50 ms latency. Chat and Dashboard each have a three-second budget to type a message or read the dashboard power value. The check uses fixture data and verifies that both views skip the 3D download. A separate check confirms that Overview opens the farm automatically.
+`npm run test:apps` checks cold loads through the gateway using Chromium at 1366 × 768 with 4× CPU throttling, 10 Mbps download and 50 ms latency. Chat and Dashboard each have a three-second budget to type a message or read the dashboard power value. The check uses fixture data and verifies that Chat skips the 3D download and Dashboard opens its embedded farm automatically. A separate check confirms that Overview opens the farm automatically.
 
 ## Original standalone prototype
 
@@ -72,12 +72,12 @@ The Active alert card shows the progress (dots), and the investigation report li
 - In the 3D view only the speaking agent shows a name tag (name | role, e.g. "Ravi | Field Ops Manager") and bubble; the others are coloured dots (name on hover).
   Once the case card is visible the bubble text is dropped, since the card carries it. Block labels are removed.
 - The big page title is replaced by a small breadcrumb at the top left (Helio / page · scenario).
-- The floating quick menu opens Overview, Dashboard and Agents, and three stories (Dust on six strings, Cracked panel and After the rain). Click the floating button or tap Tab to open it. Hold Tab, point and release for quick selection. Arrow keys or WASD select a destination, Enter confirms and Esc closes the menu.
+- The top-left **Menu** button opens Overview, Dashboard and Agents, and three stories (Dust on six strings, Cracked panel and After the rain). Click **Menu** or tap Tab to open it. Hold Tab, point and release for quick selection. Arrow keys or WASD select a destination, Enter confirms and Esc closes the menu.
 - **Dashboard** follows the team: it is the team's Command Centre dashboard on the team's platform backend.
   - **Live** (Helio opened through the gateway, `http://127.0.0.1:8080/helio.html`, backend answering `/health`):
     the tab shows `dashboard.html` from the Command Centre in a full-screen iframe. Same look and data as the team's
     dashboard (live 3D plant, power, battery, agents, alarms, tickets, past cases, chat). Its "3D farm" button
-    returns to Helio's Overview; the floating quick menu stays available.
+    returns to Helio's Overview; the top-left **Menu** stays available.
   - **Offline** (file opened directly, or no backend): an offline sample of the dashboard built from the demo story
     (`dashPage()`), with a banner saying so. The 3D farm is not drawn while it is open.
 
