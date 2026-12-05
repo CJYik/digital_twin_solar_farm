@@ -32,7 +32,13 @@ npm ci --prefix helio && npm ci --prefix command-centre
 npm run vsf:setup    # clone the pinned platform SHA into .vendor/solar-farm and build its venv (no-op when current)
 ```
 
-`.vendor/solar-farm` is git-ignored. Never change the platform there; bump the pin in `scripts/vsf-platform.json` instead.
+`.vendor/solar-farm` is git-ignored. Setup applies the versioned chart-history patch in `scripts/patches/` to the pinned platform, including when setup is rerun on an existing installation. Keep platform changes reproducible through the pin and versioned patches rather than editing the vendor tree manually.
+
+Daily dashboard curves use the operator-only `/api/v1/history/chart` route: complete published five-minute observations within a one-day window (288 samples for a complete day). Agent/MCP history queries retain their bounded previews. After updating this checkout, rerun `npm run vsf:setup` and restart the platform as well as the gateway. See [chart and performance verification](docs/evidence/chart-performance.md).
+
+The daily Plant and inverter charts have a **Replay** control: reveal the selected day's five-minute observations from 00:00 to the last available sample in about ten seconds. Pause, resume and restart affect only the chart; the farm clock and agents keep their existing state. Changing the date or view resets playback. The 14-day energy view does not use daily replay.
+
+The 3D farm requests a high-performance GPU, uses a sharper NVIDIA rendering budget, and continuously adapts decorative effects to frame time. Hover picking is suspended while dragging. See [browser GPU and rendering verification](docs/evidence/browser-rendering.md) for measurements and the optional local performance probe.
 
 ### Platform data and credentials
 

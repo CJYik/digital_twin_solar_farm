@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PIN = json.loads((ROOT / "scripts" / "vsf-platform.json").read_text())
 VSF_PLATFORM_SHA = PIN["sha"]
 VENDOR = ROOT / ".vendor" / "solar-farm"
-PYTHON = VENDOR / PIN["backend"] / ".venv" / "bin" / "python"
+PYTHON = VENDOR / PIN["backend"] / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 TOKENS = {role: f"test-{role}" for role in ("pe", "ops", "mgr", "human")}
 READY_SECONDS = 60
 

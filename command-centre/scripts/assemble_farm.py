@@ -19,6 +19,16 @@ L = {m: find('/* ---------------- ' + m) for m in ['solar arrays', 'buildings', 
 frag = lambda n: open(os.path.join(F, f'frag_{n}.js')).read()
 
 head = sec(1, L['solar arrays'] - 1)
+head = "import { fitPixelRatio, renderBudget, createRenderQuality, QUALITY_LEVELS, createHoverPicker } from './renderQuality.js';\n" + head
+head = head.replace('new THREE.WebGLRenderer({ antialias: true })',
+                    "new THREE.WebGLRenderer({ antialias: location.hash === '#hq', powerPreference: 'high-performance' })")
+head = head.replace('Math.min(window.devicePixelRatio, 1.75)',
+                    'FORCE_HQ ? Math.min(window.devicePixelRatio, 1.75) : fitPixelRatio(innerWidth, innerHeight, devicePixelRatio, 1, RENDER_BUDGET)')
+head = head.replace("const FORCE_HQ = location.hash === '#hq';", """const FORCE_HQ = location.hash === '#hq';
+const gpuContext = renderer.getContext(), gpuDebug = gpuContext.getExtension('WEBGL_debug_renderer_info');
+const RENDER_BUDGET = renderBudget(gpuDebug ? gpuContext.getParameter(gpuDebug.UNMASKED_RENDERER_WEBGL) : '');""")
+head = head.replace('sun.shadow.mapSize.set(4096, 4096);',
+                    'sun.shadow.mapSize.set(FORCE_HQ ? 4096 : RENDER_BUDGET.shadow, FORCE_HQ ? 4096 : RENDER_BUDGET.shadow);')
 head = head.replace("img.src = window.__GRASS_URI || '';", "img.src = window.__GRASS_URI || 'assets/grass1024.jpg';")
 head = head.replace("const $ = (id) => document.getElementById(id);",
                     "const $ = (id) => document.getElementById(id);\n"
@@ -92,6 +102,8 @@ cam = cam.replace("dir.setLength(len + (9 - len) *", "dir.setLength(len + ((focu
 cam = cam.replace("const want = cardAgent && wide ?", "const want = (cardAgent || cardInfo) && wide ?")
 assert 'focus.point' in cam and 'cardInfo' in cam
 post = sec(L['post-processing'], L['per-frame'] - 1)
+post = post.replace('samples: 4', 'samples: FORCE_HQ ? 4 : RENDER_BUDGET.samples')
+post = post[:post.index('let perfFrames =')] + frag('quality')
 perframe = sec(L['per-frame'], len(src))
 cut = perframe.index('let lastClock')
 perframe = perframe[:cut]

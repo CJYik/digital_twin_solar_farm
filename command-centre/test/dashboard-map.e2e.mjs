@@ -53,8 +53,6 @@ test('Helio keeps the selected anomaly through Dashboard, Overview, and agent re
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   try {
-    // Exercise the actual scene picks and iframe handlers without painting two GPU scenes in CI.
-    await page.addInitScript(() => { window.__vsfPaused = true; });
     page.setDefaultTimeout(60000);
     await page.route('**/health', r => r.fulfill({json:{ok:true, playback:{time,paused:true,speed:1}}}));
     await page.route('**/api/v1/incidents?*', r => r.fulfill({json:{ok:true,data:{items:[incident]}}}));

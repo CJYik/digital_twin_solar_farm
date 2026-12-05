@@ -1,0 +1,182 @@
+diff --git a/virtual-solar-farm/backend/README.md b/virtual-solar-farm/backend/README.md
+index b6c4d7a..2c02668 100644
+--- a/virtual-solar-farm/backend/README.md
++++ b/virtual-solar-farm/backend/README.md
+@@ -53,6 +53,12 @@ python examples/check_connection.py
+ 
+ 统一返回 `{ok,summary,as_of,data}`；失败为 `{ok:false,error:{code,message,hint}}`。请检查 `ok`，不要只看 HTTP/MCP 传输成功。列表每页最多 50 项；历史最多 48 个预览点，附全范围统计、total 和 truncated；5m/15m 查询最多 31 天，三个月请使用 1h/1d。
+ 
++### 操作员图表的完整历史
++
++`GET /api/v1/history/chart` 使用与 `/api/v1/history` 相同的查询参数，但仅允许 `human` 令牌，单次时间跨度最多24小时、最多48条序列。它返回该时段内所有已发布采样点（`sampling=complete`），供5分钟粒度的日图使用。查询一天时建议以当地时间00:00:00至23:59:59为界，完整历史日每条序列288点。
++
++此接口读取平台有效观测，包含实际仿真干预效果、保留NULL，并受模拟时间限制；它不直接公开源数据库或truth库。今日只返回截至已发布时刻的数据。`query_history` MCP工具及原 `/api/v1/history` 的48点预览限制保持不变。
++
+ ## 历史数据交接
+ 
+ 默认不依赖外部文件：使用现有物理模拟器的固定参考历史，2026-11-15 至 11-30，回放起点 11-29 09:45（UTC+8）。正式三个月数据到达后配置 `VSF_DATA_DIR`，并将 `VSF_CLOCK_START` 设置在该数据范围内。
+diff --git a/virtual-solar-farm/backend/vsf_platform/app.py b/virtual-solar-farm/backend/vsf_platform/app.py
+index 268358b..c5f9703 100644
+--- a/virtual-solar-farm/backend/vsf_platform/app.py
++++ b/virtual-solar-farm/backend/vsf_platform/app.py
+@@ -130,7 +130,7 @@ def create_app(settings=None,source=None):
+         app.mount('/mcp/'+role,manager.handle_request)
+     for role in ROLES: mount_mcp(role)
+ 
+-    def register(method,path,tool,aliases=None):
++    def register(method,path,tool,aliases=None,*,chart=False):
+         aliases=aliases or {}
+         schema=TOOLS[tool]['inputSchema']
+         path_fields=[part[1:-1] for part in path.split('/') if part.startswith('{')]
+@@ -164,7 +164,10 @@ def create_app(settings=None,source=None):
+                     return error_response('invalid_argument','Header and body idempotency keys disagree.')
+                 args['idempotency_key']=request.headers['Idempotency-Key']
+             args.update({aliases.get(key,key):request.path_params[key] for key in path_fields})
+-            result=await asyncio.to_thread(app.state.platform.call,request.state.role,tool,args)
++            if chart:
++                result=await asyncio.to_thread(app.state.platform.chart_history,request.state.role,args)
++            else:
++                result=await asyncio.to_thread(app.state.platform.call,request.state.role,tool,args)
+             status=201 if method=='POST' and tool in {'create_task','propose_command','handoff','log_step'} else 200
+             return JSONResponse(result,status_code=status if result['ok'] else STATUS[result['error']['code']])
+         parameters=[inspect.Parameter('request',inspect.Parameter.POSITIONAL_OR_KEYWORD,annotation=Request)]
+@@ -201,6 +204,7 @@ def create_app(settings=None,source=None):
+         ('POST','/isolations/{isolation_id}/replacement','complete_module_replacement'),
+         ('POST','/reports','submit_report'),('GET','/reports','list_reports')]
+     for route in routes: register(*route)
++    register('GET','/history/chart','query_history',chart=True)
+ 
+     @app.get('/api/v1/approvals/{approval_id}')
+     async def approval_detail(request:Request,approval_id:str):
+diff --git a/virtual-solar-farm/backend/vsf_platform/service.py b/virtual-solar-farm/backend/vsf_platform/service.py
+index 7a30dfe..ce4a1ad 100644
+--- a/virtual-solar-farm/backend/vsf_platform/service.py
++++ b/virtual-solar-farm/backend/vsf_platform/service.py
+@@ -287,7 +287,23 @@ class Platform(EvidenceTools,WorkflowTools,FieldOpsMixin):
+         require(end>=start,'invalid_argument','end_time must be at or after start_time.')
+         return start,min(end,self.data.last)
+ 
+-    def _history(self,args):
++    def chart_history(self,role,args):
++        """Complete operator chart data, bounded to one day; never offered as an MCP tool."""
++        with self.lock:
++            require(role=='human','not_allowed','Complete chart history requires operator authorization.')
++            try:
++                args=validate_args('query_history',args)
++            except ValidationError as exc:
++                raise Fault('invalid_argument',exc.message[:240],'Check the history query parameters.')
++            start,_=self._range(args)
++            require(timestamp(args['end_time'])-start<=86400,'invalid_argument',
++                    'Chart history is limited to one day per request.')
++            self.advance_to(self.now())
++            # At most 48 series and 289 inclusive five-minute points per series.
++            data=self._history(args,point_limit=48*289)
++            return rounded(dict(ok=True,summary='Complete published chart observations.',as_of=iso(self.now()),data=data))
++
++    def _history(self,args,*,point_limit=48):
+         start,end=self._range(args)
+         step={'5m':300,'15m':900,'1h':3600,'1d':86400}[args['interval']]
+         require(step>=3600 or timestamp(args['end_time'])-start<=31*86400,'invalid_argument','Fine-grained queries are limited to 31 days.','Use interval 1h or 1d for three months.')
+@@ -320,13 +336,13 @@ class Platform(EvidenceTools,WorkflowTools,FieldOpsMixin):
+                 valid=[p[1] for p in points if p[1] is not None]
+                 total+=len(points)
+                 result.append(dict(id=identity,metric=metric,points=points,statistics=dict(count=len(valid),min=min(valid) if valid else None,max=max(valid) if valid else None,avg=mean(valid) if valid else None)))
+-        budget=max(1,48//max(1,len(result)))
++        budget=max(1,point_limit//max(1,len(result)))
+         for series in result:
+             points=series['points']
+             if len(points)>budget:
+                 indices=sorted({round(i*(len(points)-1)/max(1,budget-1)) for i in range(budget)})
+                 series['points']=[points[i] for i in indices]
+-        return dict(interval=args['interval'],agg=args.get('agg') or 'avg',window=window,series=result,total=total,truncated=total>48,sampling='bounded_preview' if total>48 else 'complete')
++        return dict(interval=args['interval'],agg=args.get('agg') or 'avg',window=window,series=result,total=total,truncated=total>point_limit,sampling='bounded_preview' if total>point_limit else 'complete')
+ 
+     def _energy(self,args):
+         start,end=self._range(args)
+--- /dev/null
++++ b/virtual-solar-farm/backend/tests/test_chart_history.py
+@@ -0,0 +1,84 @@
++"""The operator chart needs every published sample; MCP history stays a bounded preview."""
++import json
++
++import pytest
++from fastapi.testclient import TestClient
++
++from vsf_platform.app import create_app
++
++
++QUERY = dict(ids='INV-09,EMI-01', metrics='ac_power_kw',
++             start_time='2026-11-28T00:00:00+08:00', end_time='2026-11-28T23:59:59+08:00', interval='5m')
++
++
++def query(**changes):
++    return dict(QUERY, ids='INV-09', **changes)
++
++
++def test_chart_returns_every_five_minute_point_but_tool_preview_stays_bounded(history):
++    settings, source = history
++    with TestClient(create_app(settings, source)) as client:
++        params = dict(QUERY, metrics='ac_power_kw,dc_power_kw', ids='INV-09')
++        headers = {'Authorization': 'Bearer test-human'}
++        response = client.get('/api/v1/history/chart', params=params, headers=headers)
++        assert response.status_code == 200, response.text
++        data = response.json()['data']
++        assert data['sampling'] == 'complete' and data['truncated'] is False
++        assert data['total'] == 80
++        for series in data['series']:
++            assert len(series['points']) == 40
++            assert series['points'][0][0] == '2026-11-28T09:45:00+08:00'
++            assert series['points'][-1][0] == '2026-11-28T13:00:00+08:00'
++        assert all(point[1] == 110 for point in data['series'][0]['points'])
++        preview = client.get('/api/v1/history', params=params, headers={'Authorization': 'Bearer test-pe'}).json()['data']
++        assert preview['sampling'] == 'bounded_preview' and preview['truncated'] is True
++        assert sum(len(series['points']) for series in preview['series']) == 48
++
++
++def test_chart_never_exposes_unpublished_future_samples(history):
++    settings, source = history
++    with TestClient(create_app(settings, source)) as client:
++        response = client.get('/api/v1/history/chart', params=query(
++            start_time='2026-11-29T00:00:00+08:00', end_time='2026-11-29T23:59:59+08:00'),
++            headers={'Authorization': 'Bearer test-human'})
++        assert response.status_code == 200, response.text
++        assert response.json()['data']['series'][0]['points'] == [['2026-11-29T09:45:00+08:00', 110]]
++
++
++def test_chart_reads_effective_published_values_and_preserves_null(history):
++    settings, source = history
++    app = create_app(settings, source)
++    with TestClient(app) as client:
++        platform = app.state.platform
++        rows = platform.db.read("SELECT ts,payload FROM inverter_5m WHERE id='INV-09' ORDER BY ts LIMIT 2")
++        for row, power in zip(rows, [None, 87.6], strict=True):
++            payload = dict(json.loads(row['payload']), ac_power_kw=power)
++            platform.db.write("UPDATE inverter_5m SET payload=? WHERE id='INV-09' AND ts=?",
++                              (json.dumps(payload), row['ts']))
++        response = client.get('/api/v1/history/chart', params=query(
++            start_time='2026-11-26T09:45:00+08:00', end_time='2026-11-26T09:50:00+08:00'),
++            headers={'Authorization': 'Bearer test-human'})
++        assert response.status_code == 200, response.text
++        assert response.json()['data']['series'][0]['points'] == [
++            ['2026-11-26T09:45:00+08:00', None], ['2026-11-26T09:50:00+08:00', 87.6]]
++
++
++@pytest.mark.parametrize('role,status', [('pe', 403), ('ops', 403), ('mgr', 403), (None, 401)])
++def test_chart_is_operator_only(history, role, status):
++    settings, source = history
++    with TestClient(create_app(settings, source)) as client:
++        headers = {'Authorization': f'Bearer test-{role}'} if role else {}
++        assert client.get('/api/v1/history/chart', params=query(), headers=headers).status_code == status
++
++
++@pytest.mark.parametrize('changes', [
++    dict(end_time='2026-11-30T00:00:00+08:00'),
++    dict(start_time='2026-11-29T00:00:00+08:00', end_time='2026-11-28T00:00:00+08:00'),
++    dict(metrics='not_a_metric'), dict(start_time='bad'), dict(interval='1m'),
++])
++def test_chart_rejects_invalid_or_unbounded_requests(history, changes):
++    settings, source = history
++    with TestClient(create_app(settings, source)) as client:
++        response = client.get('/api/v1/history/chart', params=query(**changes),
++                              headers={'Authorization': 'Bearer test-human'})
++        assert response.status_code == 400, response.text
